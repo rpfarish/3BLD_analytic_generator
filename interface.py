@@ -135,8 +135,10 @@ class CLIInterface:
         """Display a warning message."""
         self.message(msg, MessageType.WARNING)
 
-    def info(self, msg: str) -> None:
+    def info(self, msg: str | None) -> None:
         """Display an info message."""
+        if msg is None:
+            return
         self.message(msg, MessageType.INFO)
 
     def header(self, msg: str, width: int = 60) -> None:

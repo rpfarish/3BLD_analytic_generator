@@ -104,9 +104,7 @@ class Commands:
         """
 
         if not args:
-            self.ui.warning("No scramble provided")
-            self.ui.info("Usage: memo <scramble>")
-            self.ui.info("Example: memo R U R' U' R' F R2 U' R' U' R U R' F'")
+            self.ui.info(self.memo.__doc__)
             return
 
         scramble = " ".join(args).replace("3'", "")
@@ -162,8 +160,10 @@ class Commands:
             Press r to repeat all of the pairs not in quotes.
             Enter q to exit anytime.
         Options:
-            -c Loads corner comms to drill from drill_lists/drill_list_corners.txt
-            -e Loads edge comms to drill from drill_lists/drill_list_edges.txt
+            -c  Loads corner comms to drill from drill_lists/drill_list_corners.txt
+            -e  Loads edge comms to drill from drill_lists/drill_list_edges.txt
+            -b  Drills both corner and edge comms together like -c and -e
+            -ps Use Pseudoswap to memo edges (defaults to weakswap)
         Not Implemented:
             -r Randomly generates scrambles indefinitely and does not remove drilled letterpairs
             -f Specifies the number of cycles to be included in a scramble (Recommended 2).
@@ -173,6 +173,8 @@ class Commands:
             drill -c
             drill -e -r -f 2
         """
+        if not args:
+            self.ui.info(self.drill.__doc__)
 
         args = [arg.lower() for arg in args]
         buffers = self.settings.buffers
@@ -182,8 +184,10 @@ class Commands:
             index = args.index("-f")
             freq = args[index + 1]
 
+        use_pseudoswap = "-ps" in args
+
         if "-b" in args:
-            self.drill_both(args, buffers, freq)
+            self.drill_both(args, buffers, freq, use_pseudoswap=use_pseudoswap)
 
         elif "-c" in args or "-corner" in args:
             self.drill_corners(args, buffers, freq)
@@ -393,7 +397,7 @@ class Commands:
             _freq=freq,
         )
 
-    def drill_both(self, args, buffers, freq):
+    def drill_both(self, args, buffers, freq, use_pseudoswap):
         """
         def _run_sticker_drill_loop_both(
             self,
@@ -420,4 +424,37 @@ class Commands:
             letter_scheme=LetterScheme(),
             corner_buffer=buffers["corner_buffer"],
             edge_buffer=buffers["edge_buffer"],
+            use_pseudoswap=use_pseudoswap,
         )
+
+    def display_help(self) -> None:
+        self.ui.header("3BLD Analytic Generator - Command Reference")
+
+        commands = [
+            ["memo, m", "Memorize a cube scramble"],
+            ["drill, d", "Practice specific stickers"],
+            # ["buffer, b, buff", "Drill buffer cases"],
+            # ["comm, c", "Look up a commutator"],
+            # ["algs, a", "Drill custom algorithms (comma-separated)"],
+            # ["cyclebreak, cb", "Practice cycle breaks"],
+            # ["twist, t", "Drill corner twists"],
+            # ["flip", "Drill edge flips"],
+            # ["ltct", "Last Two Corner Twist drill"],
+            # ["tc", "Two-color memo drill"],
+            # ["rndbfr, rb", "Random buffer cycle break"],
+            # ["ltrscm, ls", "Change letter scheme"],
+            # ["alger", "Generate random algorithms"],
+            # ["arb", "Get random buffer"],
+            # ["time, timeup", "Show session duration"],
+            # ["reload", "Reload settings from file"],
+            # ["clear", "Clear the screen"],
+            # ["qself.uit, q, exit", "Exit the application"],
+            ["help, h, ?", "Display this help message"],
+        ]
+
+        self.ui.table(
+            headers=["Command", "Description"], rows=commands, col_widths=[20, 50]
+        )
+
+        self.ui.blank_line()
+        # self.ui.info("Tip: Use '!' or '!r' to repeat the last command")

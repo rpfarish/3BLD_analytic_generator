@@ -59,6 +59,10 @@ def piece_id(sticker: str) -> str:
     return "".join(sorted(sticker))
 
 
+def _lowest_bit_index(mask: int) -> int:
+    return (mask & -mask).bit_length() - 1
+
+
 def _exact_matching(adj: dict[str, set[str]]) -> int:
     """Exact maximum matching via bitmask DP, O(2^n * n). Fine for n <= ~16."""
     verts = list(adj)
@@ -69,12 +73,12 @@ def _exact_matching(adj: dict[str, set[str]]) -> int:
     def f(mask: int) -> int:
         if mask == 0:
             return 0
-        u = (mask & -mask).bit_length() - 1
+        u = _lowest_bit_index(mask)
         rest = mask & ~(1 << u)
         best = f(rest)  # leave u unmatched
         cand = nbr[u] & rest
         while cand:
-            v = (cand & -cand).bit_length() - 1
+            v = _lowest_bit_index(cand)
             best = max(best, 1 + f(rest & ~(1 << v)))
             cand &= cand - 1
         return best
@@ -100,6 +104,35 @@ def max_disjoint_pairs(pairs: Iterable[str], exclude: Collection[str] = ()) -> i
         graphs[len(p)][b].add(a)
 
     return sum(_exact_matching(g) for g in graphs.values())
+
+
+def min_rounds(pairs: Iterable[str], exclude: Collection[str] = ()) -> int:
+    """Lower bound on scrambles needed to drill every pair (one type only).
+
+    Each scramble drills a set of pairs with no shared piece (a matching),
+    so rounds >= max(max piece degree, ceil(num_pairs / max_matching)).
+    """
+    banned = {piece_id(p) for p in exclude}
+    adj: dict[str, set[str]] = defaultdict(set)
+    degree: dict[str, int] = defaultdict(int)
+    total = 0
+
+    for p in pairs:
+        h = len(p) // 2
+        a, b = piece_id(p[:h]), piece_id(p[h:])
+        if a == b or a in banned or b in banned:
+            continue
+        adj[a].add(b)
+        adj[b].add(a)
+        degree[a] += 1  # counts every alg, so duplicate piece-pairs add up
+        degree[b] += 1
+        total += 1
+
+    if total == 0:
+        return 1 if pairs else 0  # only buffer-touching pairs: still needs a scramble
+
+    matching = _exact_matching(adj)
+    return max(max(degree.values()), -(-total // matching))
 
 
 @dataclass
@@ -297,12 +330,14 @@ class Drill:
         if not formatted:
             return edge_targets
 
-        return " ".join(
+        f = " ".join(
             f"{edge_targets[i]}{edge_targets[i + 1]}"
             for i in range(0, len(edge_targets) - 1, 2)
         ).split(" ")
+        print("pseudoswap", f)
+        return f
 
-    def get_no_cycle_break_memo_edges_pseudoswap(
+    def get_no_cycle_break_memo_edges_weakswap(
         self,
         scramble: str,
         _letter_scheme: LetterScheme | None,
@@ -310,7 +345,6 @@ class Drill:
         formatted: bool = True,
     ) -> list[str]:
         # FIX: only works for UF-UR swap
-
         edge_targets: list[str] | None = Memo(scramble).memo_edges_weakswap()
 
         if not edge_targets:
@@ -322,10 +356,12 @@ class Drill:
         if not formatted:
             return edge_targets
 
-        return " ".join(
+        f = " ".join(
             f"{edge_targets[i]}{edge_targets[i + 1]}"
             for i in range(0, len(edge_targets) - 1, 2)
         ).split(" ")
+        print("weakswap", f)
+        return f
 
     def generate_random_edge_memo(
         self,
@@ -1385,33 +1421,47 @@ class Drill:
         letter_scheme: LetterScheme | None,
         corner_buffer: str | None,
         edge_buffer: str | None,
+        use_pseudoswap: bool = True,
     ) -> None:
         """Shared loop body for combined corner + edge sticker drills."""
         get_corner_memo_fn = self.get_no_cycle_break_memo_corners
-        get_edge_memo_fn = self.get_no_cycle_break_memo_edges_pseudoswap
+        get_edge_memo_fn = (
+            self.get_no_cycle_break_memo_edges
+            if use_pseudoswap
+            else self.get_no_cycle_break_memo_edges_weakswap
+        )
 
+        print("GETTING EDGE MEMO FN:", get_edge_memo_fn)
         self.ui.info("Running...")
 
         all_corner_algs = corner_algs_to_drill.copy()
         all_edge_algs = edge_algs_to_drill.copy()
+        corner_starting_count = len(corner_algs_to_drill)
+        edge_starting_count = len(edge_algs_to_drill)
         remaining_corners = corner_algs_to_drill.copy()
         remaining_edges = edge_algs_to_drill.copy()
 
         number = 0
-        len_remaining = len(remaining_corners) + len(remaining_edges)
         memo_times: list[float] = []
 
         while remaining_corners or remaining_edges:
             round_start = time.perf_counter()
 
+            # Corner and edge scrambles are combined, so rounds = max, not sum.
+            rounds_left = max(
+                min_rounds(remaining_corners, [corner_buffer] if corner_buffer else ()),
+                min_rounds(remaining_edges, [edge_buffer] if edge_buffer else ()),
+            )
+            total = number + rounds_left  # `number` = scrambles already shown
+
             # Corner generation loop (skipped once all corner algs are drilled)
             corner_scramble: str | None = None
             corner_memo: list[str] = []
             corners_to_drill: set[str] = set()
-            if remaining_corners:
+            if remaining_corners or remaining_edges:
                 corner_scramble, corner_memo, corners_to_drill = (
                     self._find_drill_scramble(
-                        remaining_corners,
+                        remaining_corners if remaining_corners else all_corner_algs,
                         letter_scheme,
                         corner_buffer,
                         get_corner_memo_fn,
@@ -1422,9 +1472,9 @@ class Drill:
             edge_scramble: str | None = None
             edge_memo: list[str] = []
             edges_to_drill: set[str] = set()
-            if remaining_edges:
+            if remaining_corners or remaining_edges:
                 edge_scramble, edge_memo, edges_to_drill = self._find_drill_scramble(
-                    remaining_edges,
+                    remaining_edges if remaining_edges else all_edge_algs,
                     letter_scheme,
                     edge_buffer,
                     get_edge_memo_fn,
@@ -1442,7 +1492,7 @@ class Drill:
             memo_times.append(time.perf_counter() - round_start)
             number += 1
 
-            head = f"{number}/{len_remaining}: "
+            head = f"{number}/{total}: "
             self.ui.result(
                 "Scramble",
                 f"{head}{scramble}",
@@ -1455,7 +1505,7 @@ class Drill:
 
             if edges_to_drill:
                 self.ui.result(
-                    "Edge algs used",
+                    f"Edge algs used ({edge_starting_count - len(remaining_edges) + len(edges_to_drill)}/{edge_starting_count})",
                     self._format_algs_used(
                         edge_memo, all_edge_algs, remaining_edges, letter_scheme
                     ),
@@ -1463,7 +1513,7 @@ class Drill:
 
             if corners_to_drill:
                 self.ui.result(
-                    "Corner algs used",
+                    f"Corner algs used ({corner_starting_count - len(remaining_corners) + len(corners_to_drill)}/{corner_starting_count})",
                     self._format_algs_used(
                         corner_memo, all_corner_algs, remaining_corners, letter_scheme
                     ),
@@ -1473,15 +1523,12 @@ class Drill:
             if response == "return":
                 return
             if response == "r":
-                len_remaining += len(corners_to_drill) + len(edges_to_drill)
+                # len_remaining += len(corners_to_drill) + len(edges_to_drill)
                 self.ui.blank_line()
                 continue
 
             remaining_corners -= corners_to_drill
             remaining_edges -= edges_to_drill
-            for drilled in (corners_to_drill, edges_to_drill):
-                if len(drilled) > 1:
-                    len_remaining -= len(drilled) - 1
             self.ui.blank_line()
 
         if memo_times:

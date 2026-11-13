@@ -248,37 +248,8 @@ def load_settings(ui: CLIInterface) -> Settings:
 #     return file_comms, file_comms_list
 #
 #
-# def display_help(ui: CLIInterface) -> None:
-#     ui.header("3BLD Analytic Generator - Command Reference")
-#
-#     commands = [
-#         ["help, h, ?", "Display this help message"],
-#         ["memo, m", "Memorize a cube scramble"],
-#         ["drill, d", "Practice specific stickers"],
-#         ["buffer, b, buff", "Drill buffer cases"],
-#         ["comm, c", "Look up a commutator"],
-#         ["algs, a", "Drill custom algorithms (comma-separated)"],
-#         ["cyclebreak, cb", "Practice cycle breaks"],
-#         ["twist, t", "Drill corner twists"],
-#         ["flip", "Drill edge flips"],
-#         ["ltct", "Last Two Corner Twist drill"],
-#         ["tc", "Two-color memo drill"],
-#         ["rndbfr, rb", "Random buffer cycle break"],
-#         ["ltrscm, ls", "Change letter scheme"],
-#         ["alger", "Generate random algorithms"],
-#         ["arb", "Get random buffer"],
-#         ["time, timeup", "Show session duration"],
-#         ["reload", "Reload settings from file"],
-#         ["clear", "Clear the screen"],
-#         ["quit, q, exit", "Exit the application"],
-#     ]
-#
-#     ui.table(headers=["Command", "Description"], rows=commands, col_widths=[20, 50])
-#
-#     ui.blank_line()
-#     ui.info("Tip: Use '!' or '!r' to repeat the last command")
-#
-#
+
+
 # def handle_memo_command(ui: CLIInterface, args, settings: Settings) -> None:
 #     """Handle memo cube command"""
 #     if not args:
@@ -438,7 +409,6 @@ def main():
     last_mode = ""
     start_time = time.time()
 
-    # Welcome message
     ui.header("3BLD Analytic Generator")
     ui.info("Welcome! Type 'help' or '?' to list available commands.")
     ui.separator()
@@ -462,15 +432,12 @@ def main():
             ui.debug(f"Running command: {mode}, with args {args}")
 
             match mode:
-                #                 case "h" | "help" | "?":
-                #                     get_help(ui)
-                #                     last_mode = mode
-                #                     last_args = args
-                #
                 case "m" | "memo":
                     commands.memo(args)
                 case "d" | "drill":
                     commands.drill(args)
+                case "h" | "help" | "?":
+                    commands.display_help()
 
                 #
                 #                 case "ls" | "ltrscm":
@@ -500,53 +467,53 @@ def main():
                 #                     last_args = args
                 #
                 #                 case "reload":
-                #                     ui.info("Reloading settings...")
+                #                     ui.info("reloading settings...")
                 #                     settings.reload()
-                #                     ui.success("Settings reloaded successfully")
+                #                     ui.success("settings reloaded successfully")
                 #
                 #                 case "timeup" | "time":
                 #                     secs = time.time() - start_time
-                #                     ui.result("Session duration", format_duration(secs))
+                #                     ui.result("session duration", format_duration(secs))
                 #
                 #                 case "alger":
                 #                     handle_alger_command(ui, args, settings)
                 #
                 #                 case "tc":
                 #                     try:
-                #                         ui.info("Starting two-color memo drill")
-                #                         Drill().drill_two_color_memo(settings.buffers["corner_buffer"])
-                #                     except Exception as e:
-                #                         ui.error("Failed to run two-color drill", e)
+                #                         ui.info("starting two-color memo drill")
+                #                         drill().drill_two_color_memo(settings.buffers["corner_buffer"])
+                #                     except exception as e:
+                #                         ui.error("failed to run two-color drill", e)
                 #
                 #                 case "rb" | "rndbfr":
                 #                     handle_random_buffer_command(ui, args)
                 #
                 #                 case "t" | "twist":
                 #                     if not args:
-                #                         ui.warning("No twist type specified")
-                #                         ui.info(drill_twists.__doc__ or "Usage: twist <type>")
+                #                         ui.warning("no twist type specified")
+                #                         ui.info(drill_twists.__doc__ or "usage: twist <type>")
                 #                         return
                 #
                 #                     try:
                 #                         twist_type = args[0]
-                #                         ui.info(f"Starting twist drill: {twist_type}")
+                #                         ui.info(f"starting twist drill: {twist_type}")
                 #                         drill_twists(twist_type)
-                #                     except Exception as e:
-                #                         ui.error("Failed to run twist drill", e)
+                #                     except exception as e:
+                #                         ui.error("failed to run twist drill", e)
                 #
                 #                 case "ltct":
                 #                     if not args:
-                #                         ui.info(drill_ltct.__doc__ or "Usage: ltct <options>")
+                #                         ui.info(drill_ltct.__doc__ or "usage: ltct <options>")
                 #                         continue
-                #                     ui.info("Starting LTCT drill")
+                #                     ui.info("starting ltct drill")
                 #                     drill_ltct(args)
                 #
                 #                 case "arb":
-                #                     ui.info("Getting random buffer...")
+                #                     ui.info("getting random buffer...")
                 #                     get_rand_buff(settings.all_buffers_order)
                 #
                 #                 case "flip":
-                #                     ui.info("Starting edge flip drill")
+                #                     ui.info("starting edge flip drill")
                 #                     drill_two_flips()
                 #
                 case "clear":
@@ -554,35 +521,30 @@ def main():
 
                 case "q" | "quit" | "exit":
                     ui.blank_line()
-                    ui.info("Thanks for using 3BLD Analytic Generator!")
+                    ui.info("thanks for using 3bld analytic generator!")
                     ui.result(
-                        "Total session time", format_duration(time.time() - start_time)
+                        "total session time", format_duration(time.time() - start_time)
                     )
                     ui.blank_line()
                     sys.exit(0)
                 #
                 case _:
-                    ui.error(f"Unrecognized command: '{mode}'")
-                    ui.info("Type 'help' for a list of available commands")
+                    ui.error(f"unrecognized command: '{mode}'")
+                    ui.info("type 'help' for a list of available commands")
                     continue
 
         except KeyboardInterrupt:
             ui.blank_line()
-            if ui.confirm("Are you sure you want to quit?", default=False):
-                ui.info("Goodbye!")
-                sys.exit(0)
-            else:
-                ui.info("Continuing...")
-                continue
+            sys.exit(0)
 
-            # except Exception as e:
-            #     ui.error("An unexpected error occurred", e)
-            #     ui.info("Type 'help' for available commands or 'quit' to exit")
+            # except exception as e:
+            #     ui.error("an unexpected error occurred", e)
+            #     ui.info("type 'help' for available commands or 'quit' to exit")
 
 
 if __name__ == "__main__":
     main()
-    # TODO: enable memo
-    # TODO: enable drill
-    # TODO: enable settings
-    # TODO: getting comms from a sheet
+    # todo: enable memo
+    # todo: enable drill
+    # todo: enable settings
+    # todo: getting comms from a sheet
