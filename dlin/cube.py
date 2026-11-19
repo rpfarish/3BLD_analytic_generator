@@ -28,7 +28,6 @@ class Cube:
 
     def reset_cube_to_solved(self):
         self.cube = self.solved
-        return
 
     def single_turn(self, face, clockwise=True):
         k = 1 if clockwise else -1
@@ -41,7 +40,6 @@ class Cube:
         axis1, axis2 = {0, 1, 2} - {axis}
         for piece in self.cube[index].flatten():
             piece.swap_stickers(axis1, axis2)
-        return
 
     def wide_turn(self, face, clockwise=True):
         sliceclockwise = clockwise
@@ -53,9 +51,10 @@ class Cube:
             sliceface = "E"
         elif face in {"F", "B"}:
             sliceface = "S"
+        else:
+            raise ValueError("sliceface is not a valid face!")
         self.single_turn(face, clockwise)
         self.single_turn(sliceface, sliceclockwise)
-        return
 
     def rotation(self, rotation, clockwise=True):
         axis = rotation[0]
@@ -65,45 +64,34 @@ class Cube:
             moves = ["U", "E'", "D'"]
         elif axis == "z":
             moves = ["F", "S", "B'"]
+        else:
+            raise ValueError(f"axis is not a valid rotation! {axis}")
 
         if not clockwise:
-            [[self.do_move(move) for move in moves] for i in range(3)]
+            [[self.do_move(move) for move in moves] for _ in range(3)]
         else:
             [self.do_move(move) for move in moves]
-        return
 
     def do_move(self, move):
-        clockwise = False if "'" in move else True
         face = move[0]
+        clockwise = "'" not in move
+        repeats = 2 if "2" in move else 1
 
-        def turn(x):
-            return self.single_turn(face, clockwise)
-
-        if "x" in move or "y" in move or "z" in move:
-
-            def turn(x):
-                return self.rotation(face, clockwise)
-
-        if move.islower() and face not in ("x", "y", "z"):
-
-            def turn(x):
-                return self.wide_turn(face.upper(), clockwise)
-
-        if "w" in move:
-
-            def turn(x):
-                return self.wide_turn(face, clockwise)
-
-        if "2" in move:
-            turn(face)
-            turn(face)
+        if face in "xyz":
+            turn = self.rotation
+        elif "w" in move or face.islower():
+            face = face.upper()
+            turn = self.wide_turn
         else:
-            turn(face)
-        return
+            turn = self.single_turn
+
+        for _ in range(repeats):
+            turn(face, clockwise)
 
     def scramble_from_string(self, scram):
         if not scram:
             return
+
         self.scramble = scram
         moves = scram.split(" ")
         for move in moves:

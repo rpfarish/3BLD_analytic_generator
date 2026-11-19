@@ -43,27 +43,6 @@ def rotate_face_precedence(cell):
     return "".join(name)
 
 
-def rotate_to_buffer(cell, buffers):
-    """
-    Cyclically rotate a 3-letter corner sticker name to match the
-    canonical buffer name for that physical piece — preserves orientation
-    (chirality), unlike a full letter-sort.
-    `buffers`: list of canonical buffer corner names, e.g. self.settings.dlin_buffers["corner"]
-    """
-    if len(cell) != 3:
-        return rotate_face_precedence(cell)  # fallback for edges/other lengths
-
-    cell_set = frozenset(cell)
-    for buf in buffers:
-        if frozenset(buf) == cell_set:
-            target = buf[0]
-            idx = cell.index(target)
-            return sort_face_precedence(cell[idx:] + cell[:idx])
-
-    # no matching buffer piece found — fall back to old behavior
-    return sort_face_precedence(rotate_face_precedence(cell))
-
-
 class Tracer(dlin.cube.Cube):
     def __init__(self, buffers, trace="both"):
         super().__init__()
@@ -80,8 +59,8 @@ class Tracer(dlin.cube.Cube):
                 for z in range(3):
                     self.loopcube.append((x, y, z))
 
-        self.trace_corners = True if trace in {"corners", "both"} else False
-        self.trace_edges = True if trace in {"edges", "both"} else False
+        self.trace_corners = trace in {"corners", "both"}
+        self.trace_edges = trace in {"edges", "both"}
 
     def find_matching_buffer(self, piece_name, piece_type):
         normalized = rotate_face_precedence(piece_name)
@@ -92,10 +71,13 @@ class Tracer(dlin.cube.Cube):
 
     def find_piece(self, piecename):
         piecename = set(piecename)
-        piece = [
-            pos for pos in self.loopcube if set(self.cube[pos].get_name()) == piecename
-        ][0]
-        return piece
+        pos = next(
+            (p for p in self.loopcube if set(self.cube[p].get_name()) == piecename),
+            None,
+        )
+        if pos is None:
+            raise ValueError(f"piece {''.join(sorted(piecename))!r} not found on cube")
+        return pos
 
     def rotate_into_orientation(self):
         rotations = []
@@ -128,8 +110,6 @@ class Tracer(dlin.cube.Cube):
 
         self.tracing["rotation"] = rotations
 
-        return
-
     def coords_from_name(self, name):
         coords = [1, 1, 1]
         for side in name:
@@ -154,12 +134,11 @@ class Tracer(dlin.cube.Cube):
 
     def set_buffer(self, target):
         self.buffer = target
-        return
 
     def trace_from_target(self, target, targets=None):
         targets = targets if targets else []
         to = self.where_to(target)
-        if set(list(to)) == set(list(self.buffer)):
+        if set(to) == set(self.buffer):
             return
         else:
             targets.append(to)
@@ -167,7 +146,7 @@ class Tracer(dlin.cube.Cube):
         return targets
 
     def absolute_target(self, target):
-        return set(list(target))
+        return set(target)
 
     def find_flips(self):
         flips = []
@@ -175,7 +154,7 @@ class Tracer(dlin.cube.Cube):
             x, y, z = piece
             name = dlin.piece.Piece(x, y, z).get_name()
             to_name = self.cube[piece].get_name()
-            if 1 in piece and set(list(name)) == set(list(to_name)) and name != to_name:
+            if 1 in piece and set(name) == set(to_name) and name != to_name:
                 flips.append(name)
         return flips
 
@@ -185,12 +164,9 @@ class Tracer(dlin.cube.Cube):
             x, y, z = piece
             name = dlin.piece.Piece(x, y, z).get_name()
             to_name = self.cube[piece].get_name()
-            if (
-                1 not in piece
-                and set(list(name)) == set(list(to_name))
-                and name != to_name
-            ):
-                abs_target = set(list(name))
+            ori = 0
+            if 1 not in piece and set(name) == set(to_name) and name != to_name:
+                abs_target = set(name)
                 from_sticker = name[0]
                 to_sticker = to_name[0]
 
@@ -223,9 +199,10 @@ class Tracer(dlin.cube.Cube):
 
     def corner_cycle_ori(self, targets):
         last_target = self.where_to(targets[-1])
-        abs_target = set(list(last_target))
+        abs_target = set(last_target)
         last_sticker = last_target[0]
         buffer_sticker = self.buffer[0]
+        ori = 0
         if last_target == self.buffer:
             return 0
         if last_sticker in {"R", "L"} and buffer_sticker in {"U", "D"}:
@@ -324,8 +301,8 @@ class Tracer(dlin.cube.Cube):
         slice2 = int(np.where(self.cube[coords2].sides == "")[0][0])
 
         non_slice1, non_slice2 = (
-            sorted(list({0, 1, 2} - {slice1})),
-            sorted(list({0, 1, 2} - {slice2})),
+            sorted({0, 1, 2} - {slice1}),
+            sorted({0, 1, 2} - {slice2}),
         )
         piece1, piece2 = (
             [f for f in self.cube[coords1].sides if f],

@@ -8,7 +8,7 @@ class Piece:
         zd = {0: "F", 1: "", 2: "B"}
         self.sides = np.array([xd[x], yd[y], zd[z]])
 
-    def get_name(self, axis=1):
+    def get_name(self, axis=1) -> str:
         face_precedence = {"U": 0, "D": 0, "F": 1, "B": 1, "R": 2, "L": 2, "": 3}
         axis_face = self.sides[axis]
         axis_face = self.sides[2] if not axis_face else axis_face
@@ -20,8 +20,6 @@ class Piece:
 
     def swap_stickers(self, axis1, axis2):
         self.sides[axis1], self.sides[axis2] = self.sides[axis2], self.sides[axis1]
-        return
 
     def roll(self, k):
         self.sides = np.roll(self.sides, k)
-        return
