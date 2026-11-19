@@ -1,17 +1,24 @@
+import json
 from collections import defaultdict
 from pathlib import Path
 from random import choice, shuffle
 
+from comms.comms import Comms
+from Commutator.comm_shift import _get_comm, comm_shift
+from Commutator.invert_solution import invert_solution
 from Cube import Memo
 from Cube.solution import Solution
 from dlin.tracer import rotate_face_precedence, rotate_to_buffer
-from Drill.drill import Drill
+from Drill.drill import Drill, DrillConfig
 from interface import CLIInterface
 from Letterscheme.letterscheme import (
     LetterScheme,
     convert_letterpairs,
+    sort_face_precedence,
 )
 from Settings.settings import Settings
+
+DEFAULT_DRILL_SAVE = Path("cache/drill_save.json")
 
 
 def remove_corner_piece(target_list, piece, letter_scheme):
@@ -144,6 +151,73 @@ class Commands:
         s = Solution(scramble.strip().strip('"'), self.ui, self.settings)
         s.display()
 
+    def comm(
+        self,
+        args,
+        file_comms: list[tuple[str, Comms]],
+    ) -> None:
+        """Comm: comm [buffer] [target pair] [-r]
+        Description: Displays the commutator given from the imported comm sheets.
+        Options:
+            -r Enters rapid mode to quickly enter many comms from the same buffer.
+               Enter q to exit. To change buffer, enter -b [buffer].
+        Aliases:
+            c
+        Usage:
+            comm UF AB
+            (rapid) -b UFR
+        """
+        args = list(args)
+        rapid = "-r" in args
+        if rapid:
+            args.remove("-r")
+
+        if not args:
+            self.ui.info(self.comm.__doc__)
+            return
+
+        max_len = max((len(name) for name, _ in file_comms), default=0)
+        lookup = args
+
+        while True:
+            buffer, *cycles = lookup
+            buffer = sort_face_precedence(buffer.upper())
+
+            for cycle in map(str.upper, cycles):
+                a, b = LetterScheme().convert_pair_to_pos(buffer, cycle)
+                let1, let2 = (a, b) if self.settings.letter_scheme.is_default else cycle
+
+                for list_name, comms in file_comms:
+                    cur_comm = (
+                        _get_comm(comms, buffer, a, b)
+                        or comm_shift(comms, buffer, a, b)
+                        or invert_solution(_get_comm(comms, buffer, b, a))
+                        or invert_solution(comm_shift(comms, buffer, b, a))
+                    )
+                    result = cur_comm or "Not listed!"
+                    print(f"{list_name.title():<{max_len}} {let1 + let2}: {result}")
+
+            if not rapid:
+                return
+
+            while True:
+                entry = input("(rapid) ").split()
+                if not entry:
+                    continue
+                if entry[0].lower() in {"q", "quit", "exit"}:
+                    return
+                if "-b" in entry:
+                    i = entry.index("-b")
+                    if i + 1 >= len(entry):
+                        self.ui.warning("-b needs a buffer, e.g. -b UFR")
+                        continue
+                    buffer = sort_face_precedence(entry[i + 1].upper())
+                    del entry[i : i + 2]
+                if entry:
+                    break
+
+            lookup = [buffer, *entry]
+
     def drill(self, args):
         """Drill: drill [-c | -e] [-r] [-f]
 
@@ -175,6 +249,7 @@ class Commands:
         """
         if not args:
             self.ui.info(self.drill.__doc__)
+            return
 
         args = [arg.lower() for arg in args]
         buffers = self.settings.buffers
@@ -433,22 +508,23 @@ class Commands:
         commands = [
             ["memo, m", "Memorize a cube scramble"],
             ["drill, d", "Practice specific stickers"],
-            # ["buffer, b, buff", "Drill buffer cases"],
-            # ["comm, c", "Look up a commutator"],
+            ["cbuff, cb", "Drill floating buffers with cycle breaks"],
+            ["letterscheme, ls", "Display the current letter scheme"],
+            ["buffer, b, buff", "Drill buffer cases"],
+            ["comm, c", "Look up a commutator"],
+            ["timeup", "Display running time of program"],
             # ["algs, a", "Drill custom algorithms (comma-separated)"],
-            # ["cyclebreak, cb", "Practice cycle breaks"],
             # ["twist, t", "Drill corner twists"],
             # ["flip", "Drill edge flips"],
             # ["ltct", "Last Two Corner Twist drill"],
             # ["tc", "Two-color memo drill"],
-            # ["rndbfr, rb", "Random buffer cycle break"],
             # ["ltrscm, ls", "Change letter scheme"],
             # ["alger", "Generate random algorithms"],
             # ["arb", "Get random buffer"],
             # ["time, timeup", "Show session duration"],
-            # ["reload", "Reload settings from file"],
-            # ["clear", "Clear the screen"],
-            # ["qself.uit, q, exit", "Exit the application"],
+            ["reload", "Reload settings from file"],
+            ["clear", "Clear the screen"],
+            ["quit, q, exit", "Exit the application"],
             ["help, h, ?", "Display this help message"],
         ]
 
@@ -458,3 +534,147 @@ class Commands:
 
         self.ui.blank_line()
         # self.ui.info("Tip: Use '!' or '!r' to repeat the last command")
+
+    def drill_cycle_breaks(self, args):
+        # TODO: Make work with both edge and corner buffers
+        """Syntax: cbuff <buffer>
+        Desc: scrambles with flips/twists and cycle breaks for all buffers
+        EG: cb UF
+        """
+
+        if not args:
+            self.ui.info(self.drill_cycle_breaks.__doc__)
+            return
+
+        buffer = args[0]
+
+        if len(buffer) == 2:
+            buffer_order = self.settings.buffer_order["edges"]
+            Drill(self.ui).cycle_break_floats_edges(buffer, buffer_order=buffer_order)
+        else:
+            buffer_order = self.settings.buffer_order["corners"]
+            Drill(self.ui).cycle_break_floats_corners(buffer, buffer_order=buffer_order)
+
+    def drill_buffer(
+        self,
+        args,
+        file_comms,
+        filename: str | Path | None = None,
+        buffer_order=None,
+        letter_scheme=None,
+    ) -> None:
+        """Buffer: buffer [buffer] [-l] [-r] [--export] [-n]
+        Description: Drill all floating cycles for the input buffer
+            with edge or corner only scrambles. Progress is saved to
+            a file, and can be loaded using -l. Usually drills a pair
+            only once, but with -r you can drill random pairs indefinitely.
+            When using --export and -r, -n (number of scrambles)
+            must also be specified to avoid running forever.
+        Options:
+            -l [file] Loads the comm progress from a .json file
+            -r        Enables random pairs
+            --export  Generates a text file of all scrambles to drill
+                      all pairs of the given buffer.
+            -n        When using --export and -r, -n specifies the number scrambles
+
+        Aliases:
+            b
+            buff
+            buffer
+        Usage:
+            buff UFR
+            b UL -l
+        """
+        if not args:
+            self.ui.warning("No buffer specified")
+            self.ui.info(self.drill_buffer.__doc__ or "Usage: buffer <buffer_name>")
+            return
+
+        save_path = Path(filename) if filename is not None else DEFAULT_DRILL_SAVE
+        order = self.settings.buffer_order if buffer_order is None else buffer_order
+        scheme = self.settings.letter_scheme if letter_scheme is None else letter_scheme
+
+        try:
+            self.ui.info(f"Starting buffer drill: {args[0].upper()}")
+            self._run_buffer_drill(args, file_comms, save_path, order, scheme)
+        except Exception as e:  # noqa: BLE001
+            self.ui.error("Failed to run buffer drill", e)
+
+    def _run_buffer_drill(
+        self,
+        args: list[str],
+        file_comms,
+        cache: Path,
+        buffer_order,
+        letter_scheme,
+    ) -> None:
+        buffer, *flags = args
+        buffer = sort_face_precedence(buffer.upper())
+
+        return_list = "--export" in flags
+        random_pairs = "-r" in flags
+        load = "-l" in flags
+        number_of_scrambles = 0
+
+        if "-n" in flags:
+            n_index = flags.index("-n") + 1
+            if n_index >= len(flags) or not flags[n_index].isdigit():
+                self.ui.warning("-n needs a number, e.g. -n 10")
+                return
+            number_of_scrambles = int(flags[n_index])
+
+        if return_list and random_pairs and not number_of_scrambles:
+            self.ui.warning("--export with -r runs forever; add -n [number]")
+            return
+
+        if load:
+            i = flags.index("-l")
+            if i + 1 < len(flags) and not flags[i + 1].startswith("-"):
+                cache = Path(flags[i + 1])
+
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        if not cache.exists():
+            cache.write_text('{"description": "Saves states of drilling buffers"}')
+
+        data = json.loads(cache.read_text())
+        saved = data.get(buffer, [])
+
+        drill_set: set[str] | None = None
+        if random_pairs:
+            pass
+        elif load:
+            if saved:
+                drill_set = set(saved)
+            else:
+                self.ui.info(f"No saved progress for {buffer}, starting fresh")
+        elif saved:
+            self.ui.warning("Buffer drill file is not empty for that buffer")
+            self.ui.info(f"{len(saved)} comms remaining")
+            self.ui.info("Continuing will rewrite the buffer drill file")
+            self.ui.info("To load the drill file add '-l' to the command")
+            answer = input("Are you sure you want to continue y/n?: ").lower()
+            if answer not in {"y", "yes"}:
+                self.ui.info("Aborting...")
+                return
+            data[buffer] = []
+            cache.write_text(json.dumps(data, indent=2))
+
+        cfg = DrillConfig(
+            return_list=return_list,
+            translate_memo=True,
+            drill_set=drill_set,
+            random_pairs=random_pairs,
+            number_of_scrambles=number_of_scrambles,
+        )
+        drill = Drill(
+            self.ui,
+            buffer_order=buffer_order,
+            letter_scheme=letter_scheme,
+            cur_settings=self.settings,
+            cache_path=cache,
+        )
+
+        if len(buffer) == 3:
+            drill.drill_corner_buffer(buffer, config=cfg, file_comms=file_comms)
+        else:
+            drill.drill_edge_buffer(file_comms, buffer, config=cfg)

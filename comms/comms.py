@@ -1,4 +1,6 @@
-COMMS = {
+type Comms = dict[str, dict[str, dict[str, str]]]
+
+COMMS: Comms = {
     "UL": {
         "FD": {
             "FR": "U2 R U M' U' R' U M U' U2",

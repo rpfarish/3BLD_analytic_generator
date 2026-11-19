@@ -161,8 +161,10 @@ class Drill:
         buffer_order: list[str] | None = None,
         letter_scheme: LetterScheme | None = None,
         cur_settings: Settings | None = None,
+        cache_path: Path | str = _DRILL_CACHE,
     ) -> None:
         self.ui = ui
+        self.cache_path = Path(cache_path)
         self.cube_memo: Memo = (
             memo if memo is not None else Memo(buffer_order=buffer_order)
         )
@@ -207,20 +209,25 @@ class Drill:
         return self._CYCLE_COUNT_MEDIUM
 
     def _read_drill_cache(self) -> dict:
-        with _DRILL_CACHE.open(encoding="utf-8") as f:
+        if not self.cache_path.exists():
+            return {}
+        with self.cache_path.open(encoding="utf-8") as f:
             return json.load(f)
+
+    def _dump_drill_cache(self, data: dict) -> None:
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.cache_path.open("w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
 
     def _write_drill_cache(self, buffer: str, remaining: set[str]) -> None:
         data = self._read_drill_cache()
         data[buffer] = list(remaining)
-        with _DRILL_CACHE.open("w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        self._dump_drill_cache(data)
 
     def _clear_drill_cache(self, buffer: str) -> None:
         data = self._read_drill_cache()
         data[buffer] = []
-        with _DRILL_CACHE.open("w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        self._dump_drill_cache(data)
 
     def _save_scrambles_to_file(self, buffer: str, scrams: dict) -> None:
         timestamp = datetime.now(tz=UTC).strftime("%m-%d-%Y-%H-%M-%S")
@@ -692,6 +699,10 @@ class Drill:
             + 1
         )
 
+        # Only persist progress for a real (non-random, non-export) drill so that
+        # saved progress is never clobbered by random or export runs.
+        persist = not cfg.random_pairs and not cfg.return_list
+
         while len(exclude_from_memo) < total_cases or cfg.random_pairs:
             scramble, memo = self.generate_random_edge_memo(
                 all_edges,
@@ -706,7 +717,8 @@ class Drill:
                 )
                 self.ui.result("Scramble", label)
 
-                self._write_drill_cache(edge_buffer, all_edges - exclude_from_memo)
+                if persist:
+                    self._write_drill_cache(edge_buffer, all_edges - exclude_from_memo)
 
                 if input_with_quit() == "return":
                     return scrams
@@ -767,7 +779,8 @@ class Drill:
             self._save_scrambles_to_file(edge_buffer, scrams)
 
         self.ui.success("Finished")
-        self._clear_drill_cache(edge_buffer)
+        if persist:
+            self._clear_drill_cache(edge_buffer)
         return scrams
 
     def drill_corner_buffer(  # noqa: PLR0912, PLR0915
@@ -808,6 +821,10 @@ class Drill:
             + 1
         )
 
+        # Only persist progress for a real (non-random, non-export) drill so that
+        # saved progress is never clobbered by random or export runs.
+        persist = not cfg.random_pairs and not cfg.return_list
+
         while len(exclude_from_memo) < total_cases or cfg.random_pairs:
             scramble, memo = self.generate_random_corner_memo(
                 all_corners,
@@ -822,7 +839,10 @@ class Drill:
                 )
                 self.ui.result("Scramble", label)
 
-                self._write_drill_cache(corner_buffer, all_corners - exclude_from_memo)
+                if persist:
+                    self._write_drill_cache(
+                        corner_buffer, all_corners - exclude_from_memo
+                    )
 
                 if input_with_quit() == "return":
                     return scrams
@@ -880,7 +900,8 @@ class Drill:
             self._save_scrambles_to_file(corner_buffer, scrams)
 
         self.ui.success("Finished")
-        self._clear_drill_cache(corner_buffer)
+        if persist:
+            self._clear_drill_cache(corner_buffer)
         return scrams
 
     # -------------------------------------------------------------------------
