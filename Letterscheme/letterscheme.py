@@ -1,5 +1,5 @@
 import json
-from typing import Literal, Optional
+from typing import Literal
 
 
 class PieceId:
@@ -20,7 +20,7 @@ class PieceId:
 
 
 class LetterScheme:
-    def __init__(self, ltr_scheme: Optional[dict[str, str]] = None, use_default=False):
+    def __init__(self, ltr_scheme: dict[str, str] | None = None, use_default=False):
         self.is_default = use_default
         if ltr_scheme is None:
             with open("settings.json") as f:

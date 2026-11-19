@@ -18,7 +18,7 @@ from Letterscheme.letterscheme import (
 )
 from Settings.settings import Settings
 
-DEFAULT_DRILL_SAVE = Path("cache/drill_save.json")
+DEFAULT_DRILL_SAVE = Path(".cache/drill_save.json")
 
 
 def remove_corner_piece(target_list, piece, letter_scheme):

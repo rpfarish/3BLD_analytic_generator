@@ -26,7 +26,7 @@ with suppress(ImportError):
 if readline is not None:
     # Put history file next to main.py
     project_root = Path(__file__).resolve().parent
-    hist_file = project_root / "cache" / "bld_generator_history"
+    hist_file = project_root / ".cache" / "bld_generator_history"
     # Ensure cache directory exists
     hist_file.parent.mkdir(parents=True, exist_ok=True)
 

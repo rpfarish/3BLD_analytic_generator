@@ -73,7 +73,7 @@ class CLIInterface:
         logger.setLevel(logging.DEBUG)
 
         if log_to_file:
-            log_dir = Path("logs")
+            log_dir = Path(".logs")
             log_dir.mkdir(exist_ok=True)
 
             file_handler = logging.FileHandler(

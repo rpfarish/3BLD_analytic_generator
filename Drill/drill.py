@@ -25,7 +25,7 @@ from Settings.settings import Settings
 
 DEBUG = 0
 
-_DRILL_CACHE = Path("cache/drill_save.json")
+_DRILL_CACHE = Path(".cache/drill_save.json")
 _SCRAMS_DIR = Path("scrams")
 
 
