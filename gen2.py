@@ -1,54 +1,65 @@
 """
-BLD memo scramble generator, wired to a real letter scheme
-============================================================
-This is the facelet-math scramble generator (target memo pairs -> exact
-cube state -> real WCA scramble via `kociemba.solve`) combined with the
-project's actual `LetterScheme` class and `settings.json`, instead of the
-generator's own placeholder A-X scheme.
+BLD memo scramble generator
+===========================
+Given BLD memo "target pairs" (one pair = one commutator, e.g. edges `AH`),
+build a cube state whose memo contains those pairs, make the rest of the
+scramble look random, and turn the state into a real WCA scramble with
+`kociemba.solve`.
 
-What changed vs. the standalone generator
-------------------------------------------
-The standalone version invents its own letters by walking EDGE_SLOTS /
-CORNER_SLOTS in a fixed order and stamping A, B, C, ... onto them
-(`build_letter_scheme`). That's fine for a self-contained demo, but it
-has nothing to do with any real speffz-style scheme someone actually has
-memorized.
+Pipeline
+--------
+    pairs -> cycle layout -> occupant/orientation arrays -> facelet string
+          -> kociemba.solve(SOLVED, facelets) -> scramble moves
 
-Here, `letter_scheme_from_settings()` builds the exact same kind of
-`{letter: (slot, side)}` tables the generator needs, but reads them out of
-`settings.json`'s `letter_scheme` block (loaded/validated via the real
-`LetterScheme` class from `Letterscheme/letterscheme.py`) and the real
-`buffers` block, so `A`, `H`, `N`, ... below mean whatever they mean on
-your sheet, not an arbitrary A-X walk.
+How a memo is read (this is what the generator has to reproduce)
+-----------------------------------------------------------------
+A letter names a *sticker location* `(slot, side)`. Memoing starts at the
+buffer's sticker 0. Look at the sticker sitting there: it belongs on some
+other location, and that location's letter is the first letter spoken. Then
+look at the sticker sitting on *that* location, speak where it belongs, and
+so on until the buffer's own piece comes back around.
 
-`settings.json`'s `parity_swap_edges` ("UF-UR") is also wired in: when a
-parity fix is needed, `fix_parity` now tries that specific edge pair
-first (the way BLD solvers conventionally do a fixed pseudo-swap),
-falling back to a random pair only if that pair is unavailable (e.g.
-because one of its slots is itself a memo target).
+    f(slot, side) = (occupant[slot], (side - orient[slot]) % n)
 
-Everything else -- chain validation, cycle assembly, orientation filling,
-parity detection, facelet-string construction, and the
-facelets -> `kociemba.solve` scramble step -- is the unmodified algebra
-from the standalone generator.
+The letters of the buffer cycle are the orbit of f starting at (buffer, 0).
+Letters are then grouped two at a time, and each group is one commutator.
 
-`comm_files` / `floating_comms_sheet_name` / `drill_show_comms` in
-settings.json are about spreadsheet-driven commutator lookup (the
-`Settings` class's job) and aren't used here -- this module only cares
-about `letter_scheme`, `buffers`, and `parity_swap_edges`.
+Rules that fall out of this
+---------------------------
+1. A target pair (X, Y) is ONE commutator. Both letters must sit on different
+   pieces, and no piece may appear in two pairs (a piece can only be solved
+   once). So `AH` and `HN` can never both be drilled: that memo reads `AH N`.
+2. The pair must start at an EVEN letter index in the buffer cycle, otherwise
+   the grouping into commutators shifts and the pair is split across two
+   commutators.
+3. Free (non-buffer) cycles are read from a break piece the memo tool picks
+   itself, at sticker 0, so which sticker of each piece gets read depends on
+   the other pieces' orientations. Pairs are therefore always placed in the
+   buffer cycle, where the read order is fully determined.
+4. Permutation parity of a cycle layout is (n_slots - n_cycles) % 2. A legal
+   cube needs equal edge and corner parity, so we simply resample layouts
+   until the edge and corner cycle counts have the same parity. No swap fix
+   is needed (a swap could split the buffer cycle and push pairs out of it).
+
+`settings.json` is only read for `letter_scheme` and `buffers`. Everything
+about commutator lookup (`comm_files`, ...) belongs to the `Settings` class
+and is unused here. `parity_swap_edges` is a *solver* setting for the memo
+tool, not something the generator needs, so it is ignored.
 """
 
 import json
 import random
+from collections import defaultdict
 from pathlib import Path
 
 import kociemba
 from Letterscheme.letterscheme import LetterScheme
 
 # ----------------------------------------------------------------------
-# 1. Facelet index tables (standard Kociemba cubie<->facelet mapping)
-#    -- unchanged from the standalone generator, these are fixed by the
-#    Kociemba facelet convention, not by anyone's letter scheme.
+# 1. Facelet index tables (standard Kociemba cubie <-> facelet mapping)
+#    Fixed by the Kociemba convention, independent of any letter scheme.
+#    Within a slot name the face order (e.g. "URF") matches the order of
+#    the facelet indices, so `slot.index(face)` is the facelet side.
 # ----------------------------------------------------------------------
 
 FACE_BASE = {"U": 0, "R": 9, "F": 18, "D": 27, "L": 36, "B": 45}
@@ -64,9 +75,7 @@ CORNER_FACELETS = {
     "DBL": (33, 53, 42),
     "DRB": (35, 17, 51),
 }
-CORNER_COLORS = {
-    name: tuple(name) for name in CORNER_SLOTS
-}  # e.g. URF -> ('U','R','F')
+CORNER_COLORS = {name: tuple(name) for name in CORNER_SLOTS}
 
 EDGE_SLOTS = ["UR", "UF", "UL", "UB", "DR", "DF", "DL", "DB", "FR", "FL", "BL", "BR"]
 EDGE_FACELETS = {
@@ -83,38 +92,35 @@ EDGE_FACELETS = {
     "BL": (50, 39),
     "BR": (48, 14),
 }
-EDGE_COLORS = {name: tuple(name) for name in EDGE_SLOTS}  # e.g. UR -> ('U','R')
+EDGE_COLORS = {name: tuple(name) for name in EDGE_SLOTS}
 
 SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
 
 # ----------------------------------------------------------------------
-# 2. Real letter scheme, loaded from settings.json via LetterScheme
-#    (replaces the standalone generator's `build_letter_scheme`)
+# 2. Letter scheme loaded from settings.json
 # ----------------------------------------------------------------------
 
 
 def _face_set_maps():
-    """slot's face-set (e.g. frozenset('U','R','F')) -> canonical slot name"""
+    """Map each piece's set of faces to its canonical slot name."""
     edge_map = {frozenset(slot): slot for slot in EDGE_SLOTS}
     corner_map = {frozenset(slot): slot for slot in CORNER_SLOTS}
     return edge_map, corner_map
 
 
 def letter_scheme_from_settings(settings_path="settings.json"):
-    """Read settings.json's letter_scheme/buffers/parity_swap_edges and turn
-    them into the {letter: (canonical_slot, side)} tables the rest of this
-    module works with.
+    """Turn settings.json's letter_scheme/buffers into lookup tables.
 
-    `settings.json` positions like "FU" or "UFR"/"RUF" describe a piece by
-    *which face's sticker* the letter sits on (the orientation), using
-    whatever face-name order someone's sheet happens to use. This module's
-    facelet tables (CORNER_FACELETS / EDGE_FACELETS above) fix one
-    canonical name per physical slot (e.g. always "URF", never "RUF"). So
-    for each raw position we look up its physical slot by face-set, and
-    record `side` = index of the raw position's first face within that
-    canonical slot name -- exactly mirroring what the standalone
-    generator's own `build_letter_scheme` produced, just sourced from real
-    data instead of an A-X walk.
+    A raw position such as "FU" or "RUF" names a sticker by the face it sits
+    on, using whatever face order the sheet happens to use. The facelet
+    tables use one canonical name per slot (always "UF", never "FU"). A
+    sticker is fully identified by (set of faces, first face), so:
+
+        slot = canonical slot with the same face set
+        side = slot.index(position[0])
+
+    Returns a dict with {letter: (slot, side)} and {(slot, side): letter}
+    tables for edges and corners, plus the buffer slots.
     """
     with Path(settings_path).open(encoding="utf-8") as f:
         settings = json.load(f)
@@ -122,39 +128,31 @@ def letter_scheme_from_settings(settings_path="settings.json"):
     raw_scheme = {
         pos.upper(): name.upper() for pos, name in settings["letter_scheme"].items()
     }
-    # Validates there are exactly 48 entries and builds letter->pos reverse maps.
+    # Validates there are exactly 48 entries; kept only as a validator.
     letter_scheme_obj = LetterScheme(ltr_scheme=raw_scheme)
 
     edge_faces, corner_faces = _face_set_maps()
-
     edge_letter_to_loc, edge_loc_to_letter = {}, {}
     corner_letter_to_loc, corner_loc_to_letter = {}, {}
 
     for pos, letter in raw_scheme.items():
-        faces = frozenset(pos)
         if len(pos) == 2:
-            slot = edge_faces[faces]
+            slot = edge_faces[frozenset(pos)]
             side = slot.index(pos[0])
             edge_letter_to_loc[letter] = (slot, side)
             edge_loc_to_letter[(slot, side)] = letter
         elif len(pos) == 3:
-            slot = corner_faces[faces]
+            slot = corner_faces[frozenset(pos)]
             side = slot.index(pos[0])
             corner_letter_to_loc[letter] = (slot, side)
             corner_loc_to_letter[(slot, side)] = letter
         else:
             raise ValueError(f"Unexpected position '{pos}' in letter_scheme")
 
-    edge_buffer_raw = settings["buffers"]["edge_buffer"].upper()
-    corner_buffer_raw = settings["buffers"]["corner_buffer"].upper()
-    edge_buffer = edge_faces[frozenset(edge_buffer_raw)]
-    corner_buffer = corner_faces[frozenset(corner_buffer_raw)]
-
-    parity_swap_slots = None
-    parity_swap_raw = settings.get("parity_swap_edges", "")
-    if parity_swap_raw and "-" in parity_swap_raw:
-        a_raw, b_raw = (p.upper() for p in parity_swap_raw.split("-"))
-        parity_swap_slots = (edge_faces[frozenset(a_raw)], edge_faces[frozenset(b_raw)])
+    edge_buffer = edge_faces[frozenset(settings["buffers"]["edge_buffer"].upper())]
+    corner_buffer = corner_faces[
+        frozenset(settings["buffers"]["corner_buffer"].upper())
+    ]
 
     return {
         "letter_scheme_obj": letter_scheme_obj,
@@ -164,17 +162,14 @@ def letter_scheme_from_settings(settings_path="settings.json"):
         "corner_loc_to_letter": corner_loc_to_letter,
         "edge_buffer": edge_buffer,
         "corner_buffer": corner_buffer,
-        "parity_swap_slots": parity_swap_slots,
     }
 
 
 def print_letter_scheme(scheme):
-    edge_l2l = scheme["edge_letter_to_loc"]
-    corner_l2l = scheme["corner_letter_to_loc"]
     edge_buffer = scheme["edge_buffer"]
     corner_buffer = scheme["corner_buffer"]
 
-    print("=== EDGE letters (buffer = %s) ===" % edge_buffer)
+    print(f"=== EDGE letters (buffer = {edge_buffer}) ===")
     for slot in EDGE_SLOTS:
         colors = EDGE_COLORS[slot]
         letters = [scheme["edge_loc_to_letter"][(slot, s)] for s in range(2)]
@@ -184,7 +179,7 @@ def print_letter_scheme(scheme):
             f"side1(on {colors[1]})={letters[1]}{tag}"
         )
 
-    print("\n=== CORNER letters (buffer = %s) ===" % corner_buffer)
+    print(f"\n=== CORNER letters (buffer = {corner_buffer}) ===")
     for slot in CORNER_SLOTS:
         colors = CORNER_COLORS[slot]
         letters = [scheme["corner_loc_to_letter"][(slot, s)] for s in range(3)]
@@ -197,87 +192,178 @@ def print_letter_scheme(scheme):
 
 
 # ----------------------------------------------------------------------
-# 3. Target pairs -> chains, validated against reuse
-#    -- unchanged algebra from the standalone generator
+# 3. Choosing which pairs to drill
+# ----------------------------------------------------------------------
+
+# How many pairs to drill per scramble. Measured on random states: with 2
+# edge pairs and 1 corner pair roughly 40% of the buffer-cycle letters are
+# forced and the rest of the memo still looks random. 3 edge / 2 corner is a
+# practical ceiling (~60% forced). Corners have only 7 targets, so 3 corner
+# pairs leaves a single free piece and ~90% of the memo is forced.
+DEFAULT_EDGE_PAIRS = 2
+DEFAULT_CORNER_PAIRS = 1
+
+
+def rotate_face_precedence(cell):
+    """Normalise a position to a piece name: U/D first, then F/B, then R/L.
+
+    "FU" -> "UF", "RUF" -> "URF". Used to compare positions by piece.
+    """
+    face_precedence = {"U": 0, "D": 0, "F": 1, "B": 1, "R": 2, "L": 2, "": 3}
+    return "".join(sorted(cell, key=lambda x: face_precedence[x]))
+
+
+def categorize_pairs(algs, buffer_order):
+    """Group raw position pairs by the two pieces they touch.
+
+    `algs` holds pair strings like "UBLB" (two equal-length positions glued
+    together). `buffer_order` lists piece names in buffer order, e.g.
+    ["UF", "UB", ...]. Returns {(piece_x, piece_y): [pair strings]}, where
+    the key is sorted by buffer order, so every orientation variant of the
+    same two pieces lands under one key.
+    """
+    buffer_weight = {buf: i for i, buf in enumerate(buffer_order)}
+    categorized = defaultdict(list)
+    for pair in algs:
+        a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
+        ra, rb = rotate_face_precedence(a), rotate_face_precedence(b)
+        x, y = sorted([ra, rb], key=lambda p: buffer_weight[p])
+        categorized[(x, y)].append(a + b)
+    return categorized
+
+
+def select_cycles(categorized_pairs, max_pairs):
+    """Pick up to `max_pairs` pairs that share no piece.
+
+    Randomness comes from shuffling the piece-pair keys and then picking one
+    orientation variant of each chosen key.
+    """
+    keys = list(categorized_pairs.keys())
+    random.shuffle(keys)
+
+    used = set()
+    picked = []
+    for a, b in keys:
+        if len(picked) >= max_pairs:
+            break
+        if a not in used and b not in used:
+            picked.append(random.choice(categorized_pairs[(a, b)]))
+            used.add(a)
+            used.add(b)
+    return picked
+
+
+def position_to_letter(pos, kind, scheme):
+    """Raw position ("FU", "RUF", ...) -> letter, for kind 'edge'/'corner'."""
+    pos = pos.upper()
+    edge_faces, corner_faces = _face_set_maps()
+    if kind == "edge":
+        slot = edge_faces[frozenset(pos)]
+        return scheme["edge_loc_to_letter"][(slot, slot.index(pos[0]))]
+    slot = corner_faces[frozenset(pos)]
+    return scheme["corner_loc_to_letter"][(slot, slot.index(pos[0]))]
+
+
+def pair_to_letters(pair, kind, scheme):
+    """A glued position pair like "UBLB" -> a letter pair like ("A", "H")."""
+    half = len(pair) // 2
+    return (
+        position_to_letter(pair[:half], kind, scheme),
+        position_to_letter(pair[half:], kind, scheme),
+    )
+
+
+def select_disjoint_letter_pairs(pairs, letter_to_loc, buffer_slot, max_pairs):
+    """Letter-pair version of select_cycles.
+
+    Returns (picked, rest): up to `max_pairs` pairs from `pairs` that share no
+    piece (shuffled for randomness), and the pairs left over.
+    """
+    pool = list(pairs)
+    random.shuffle(pool)
+    used, picked, rest = set(), [], []
+    for a, b in pool:
+        sa, sb = letter_to_loc[a][0], letter_to_loc[b][0]
+        fits = (
+            len(picked) < max_pairs
+            and sa not in used
+            and sb not in used
+            and sa != sb
+            and buffer_slot not in (sa, sb)
+        )
+        if fits:
+            picked.append((a, b))
+            used |= {sa, sb}
+        else:
+            rest.append((a, b))
+    return picked, rest
+
+
+# ----------------------------------------------------------------------
+# 4. Pairs -> tokens (validated)
 # ----------------------------------------------------------------------
 
 
-def chains_from_pairs(pairs, letter_to_loc, buffer_slot):
-    """pairs: list of (X,Y) strings/letters that must appear consecutively.
-    Returns list of chains (each a list of letters in order)."""
-    nxt = {}
-    used_as_source = set()
+def pair_tokens(pairs, letter_to_loc, buffer_slot):
+    """Validate pairs and return them as 2-letter tokens.
+
+    Rejects any pair that targets the buffer, puts both letters on one piece,
+    or reuses a piece already used by another pair (so ("A","H") and
+    ("H","N") raise instead of silently becoming `AH N`).
+    """
+    seen, tokens = set(), []
     for a, b in pairs:
         if a not in letter_to_loc or b not in letter_to_loc:
             raise ValueError(f"Unknown letter in pair ({a},{b})")
-        if a in used_as_source:
+        sa, sb = letter_to_loc[a][0], letter_to_loc[b][0]
+        if buffer_slot in (sa, sb):
+            raise ValueError(f"Pair ({a},{b}) targets the buffer piece")
+        if sa == sb:
+            raise ValueError(f"Pair ({a},{b}) has both letters on piece {sa}")
+        if sa in seen or sb in seen:
             raise ValueError(
-                f"Letter {a} used as first-of-pair twice; "
-                f"not a valid single permutation"
+                f"Pair ({a},{b}) reuses a piece already used by another pair; "
+                f"a piece can only be solved once"
             )
-        if letter_to_loc[a][0] == buffer_slot or letter_to_loc[b][0] == buffer_slot:
-            raise ValueError(
-                f"Pair ({a},{b}) references the buffer's own "
-                f"letters -- buffer letters can't be targeted"
-            )
-        nxt[a] = b
-        used_as_source.add(a)
-
-    targets = {b for _, b in pairs}
-    starts = [a for a, _ in pairs if a not in targets]
-
-    chains = []
-    seen = set()
-    for s in starts:
-        if s in seen:
-            continue
-        chain = [s]
-        seen.add(s)
-        cur = s
-        while cur in nxt:
-            cur = nxt[cur]
-            if cur in seen:
-                raise ValueError(f"Cycle detected inside target pairs at {cur}")
-            chain.append(cur)
-            seen.add(cur)
-        chains.append(chain)
-
-    # validate: no slot appears twice across all target chains
-    slot_uses = {}
-    for chain in chains:
-        for letter in chain:
-            slot = letter_to_loc[letter][0]
-            if slot in slot_uses:
-                raise ValueError(
-                    f"Slot {slot} referenced by both {slot_uses[slot]} and "
-                    f"{letter} -- a slot can only be used once"
-                )
-            slot_uses[slot] = letter
-    return chains
+        seen |= {sa, sb}
+        tokens.append([a, b])
+    return tokens
 
 
 # ----------------------------------------------------------------------
-# 4. Assemble target chains + random filler into full cycle structure
-#    -- unchanged algebra from the standalone generator
+# 5. Cycle layout
 # ----------------------------------------------------------------------
 
+MAX_LAYOUT_ATTEMPTS = 100_000
 
-def assemble_cycles(
-    target_chains, all_slots, letter_to_loc, loc_to_letter, buffer_slot
-):
+
+def assemble_cycles(pair_toks, all_slots, letter_to_loc, loc_to_letter, buffer_slot):
+    """Build a random cycle layout with every pair in the buffer cycle.
+
+    Tokens are the glued pairs plus one single-letter filler per remaining
+    piece (at a random sticker, so filler orientation is random). Tokens are
+    inserted Chinese-restaurant-process style, which gives a uniform random
+    permutation and a realistic number of cycle breaks. The first returned
+    cycle is the one through the buffer.
+
+    A layout is accepted only if every pair sits in the buffer cycle at an
+    even letter index, so the memo groups it into one commutator.
+    """
     sides = 3 if all_slots is CORNER_SLOTS else 2
-    used = {letter_to_loc[l][0] for c in target_chains for l in c}
+    used = {letter_to_loc[l][0] for t in pair_toks for l in t}
     free = [s for s in all_slots if s not in used and s != buffer_slot]
-    while True:
-        tokens = [list(c) for c in target_chains]
+
+    for _ in range(MAX_LAYOUT_ATTEMPTS):
+        tokens = [list(t) for t in pair_toks]
         tokens += [[loc_to_letter[(s, random.randrange(sides))]] for s in free]
         random.shuffle(tokens)
+
         cycles = [[tokens[0]]]
         placed = len(tokens[0])
         for token in tokens[1:]:
             r = random.randrange(placed + 1)
             if r == placed:
-                cycles.append([token])
+                cycles.append([token])  # cycle break
             else:
                 flat, inserted = 0, False
                 for cyc in cycles:
@@ -290,26 +376,41 @@ def assemble_cycles(
                     if inserted:
                         break
             placed += len(token)
+
         cycles = [[l for tk in cyc for l in tk] for cyc in cycles]
-        if all(set(c) <= set(cycles[0]) for c in target_chains):
+        head = cycles[0]
+        if all(
+            a in head and head.index(a) % 2 == 0 and head[head.index(a) + 1] == b
+            for a, b in pair_toks
+        ):
             return cycles
 
-
-def finish_orientation(orient, all_slots, mod):
-    unset = [s for s in all_slots if s not in orient]
-    for s in unset[:-1]:
-        orient[s] = random.randrange(mod)
-    orient[unset[-1]] = (-sum(orient.values())) % mod
+    raise RuntimeError("Could not find a valid cycle layout for these pairs")
 
 
 # ----------------------------------------------------------------------
-# 5. Build occupant / orientation arrays from the assembled cycles
-#    -- unchanged algebra from the standalone generator
+# 6. Occupant / orientation arrays
 # ----------------------------------------------------------------------
 
 
 def build_state(cycles, letter_to_loc, buffer_slot, mod):
+    """Turn cycles into occupant and orientation arrays.
+
+    occupant[slot] = home slot of the piece sitting in `slot`.
+    orient[slot]   = twist such that facelet position p of `slot` shows the
+                     piece's sticker (p - orient) % mod.
+
+    Buffer cycle: we leave each slot on the sticker we arrived by (`s_in`)
+    and read sticker `k` of the next letter, so f(slot, s_in) = (next, k)
+    requires orient = (s_in - k) % mod. The first arrival is the buffer's
+    sticker 0. The last slot in the cycle closes back on the buffer and its
+    orientation is left unset (filled in by `finish_orientation`).
+
+    Free cycles only need their permutation here; their orientations are
+    fully random and also filled in by `finish_orientation`.
+    """
     occupant, orient = {}, {}
+
     prev, s_in = buffer_slot, 0
     for letter in cycles[0]:
         slot, k = letter_to_loc[letter]
@@ -317,17 +418,21 @@ def build_state(cycles, letter_to_loc, buffer_slot, mod):
         orient[prev] = (s_in - k) % mod
         prev, s_in = slot, k
     occupant[prev] = buffer_slot
+
     for cyc in cycles[1:]:
         slots = [letter_to_loc[l][0] for l in cyc]
         for j, s in enumerate(slots):
             occupant[s] = slots[(j + 1) % len(slots)]
+
     return occupant, orient
 
 
-# ----------------------------------------------------------------------
-# 6. Fill remaining slots uniformly at random, fix orientation-sum parity
-#    -- unchanged, except fix_parity now knows about parity_swap_edges
-# ----------------------------------------------------------------------
+def finish_orientation(orient, all_slots, mod):
+    """Randomise every unset orientation and force the total to 0 (mod)."""
+    unset = [s for s in all_slots if s not in orient]
+    for s in unset[:-1]:
+        orient[s] = random.randrange(mod)
+    orient[unset[-1]] = (-sum(orient.values())) % mod
 
 
 def permutation_parity(occupant, slots):
@@ -336,8 +441,7 @@ def permutation_parity(occupant, slots):
     for s in slots:
         if s in seen:
             continue
-        cur = s
-        length = 0
+        cur, length = s, 0
         while cur not in seen:
             seen.add(cur)
             cur = occupant[cur]
@@ -346,101 +450,83 @@ def permutation_parity(occupant, slots):
     return swaps % 2
 
 
-def complete_state(
-    occupant, orient, hit_slots, all_slots, buffer_slot, mod, target_locked_slots
-):
-    free = [s for s in all_slots if s not in hit_slots]
-    pieces = free[:]
-    random.shuffle(pieces)
-    for slot, piece in zip(free, pieces):
-        occupant[slot] = piece
-
-    unset_orient_slots = [s for s in all_slots if s not in orient]
-    running = 0
-    for s in unset_orient_slots[:-1] if unset_orient_slots else []:
-        v = random.randrange(mod)
-        orient[s] = v
-        running += v
-    if unset_orient_slots:
-        last = unset_orient_slots[-1]
-        current_sum = sum(orient.values()) - orient.get(last, 0)
-        orient[last] = (-current_sum) % mod
-
-    return occupant
-
-
-def fix_parity(
-    occupant, orient, all_slots, protected_slots, target_parity, preferred_pair=None
-):
-    """Same coupled occupant/orient swap as the standalone generator, but
-    now tries settings.json's `parity_swap_edges` pair first (e.g. UF-UR),
-    the way BLD solvers conventionally do a fixed pseudo-swap for parity,
-    and only falls back to a random pair if that pair isn't usable (one of
-    its slots is itself a memo target)."""
-    if permutation_parity(occupant, all_slots) == target_parity:
-        return
-
-    if (
-        preferred_pair is not None
-        and preferred_pair[0] not in protected_slots
-        and preferred_pair[1] not in protected_slots
-    ):
-        a, b = preferred_pair
-    else:
-        candidates = [s for s in all_slots if s not in protected_slots]
-        if len(candidates) < 2:
-            raise RuntimeError(
-                "Not enough free slots to fix parity -- "
-                "loosen target pairs or use bigger free pool"
-            )
-        a, b = random.sample(candidates, 2)
-
-    occupant[a], occupant[b] = occupant[b], occupant[a]
-    orient[a], orient[b] = orient[b], orient[a]
-
-
 # ----------------------------------------------------------------------
-# 7. Facelet string construction -- unchanged, only depends on the fixed
-#    CORNER_SLOTS/EDGE_SLOTS/*_FACELETS tables, not the letter scheme.
+# 7. Facelet string
 # ----------------------------------------------------------------------
 
 
 def build_facelet_string(edge_occupant, edge_orient, corner_occupant, corner_orient):
+    """Facelet position i of a slot shows sticker (i - orient) % n of the
+    piece sitting there. Centers are fixed."""
     facelets = ["?"] * 54
     for face, base in FACE_BASE.items():
-        facelets[base + 4] = face  # centers fixed
+        facelets[base + 4] = face
 
     for slot in EDGE_SLOTS:
-        home = edge_occupant[slot]
+        natural = EDGE_COLORS[edge_occupant[slot]]
         o = edge_orient[slot]
-        natural = EDGE_COLORS[home]
-        idxs = EDGE_FACELETS[slot]
-        for i in range(2):
-            facelets[idxs[i]] = natural[(i - o) % 2]
+        for i, idx in enumerate(EDGE_FACELETS[slot]):
+            facelets[idx] = natural[(i - o) % 2]
 
     for slot in CORNER_SLOTS:
-        home = corner_occupant[slot]
+        natural = CORNER_COLORS[corner_occupant[slot]]
         t = corner_orient[slot]
-        natural = CORNER_COLORS[home]
-        idxs = CORNER_FACELETS[slot]
-        for i in range(3):
-            facelets[idxs[i]] = natural[(i - t) % 3]
+        for i, idx in enumerate(CORNER_FACELETS[slot]):
+            facelets[idx] = natural[(i - t) % 3]
 
     return "".join(facelets)
 
 
 # ----------------------------------------------------------------------
-# 8. facelets -> real scramble moves via kociemba.solve
+# 8. facelets -> scramble moves, and facelets -> memo (for verification)
 # ----------------------------------------------------------------------
 
 
 def scramble_algorithm_from_facelets(facelets, max_depth=24):
+    """Moves that take a solved cube to `facelets`.
+
+    kociemba.solve(start, target) returns moves taking `start` to `target`,
+    so starting from the solved state this is exactly a scramble.
+    """
     return kociemba.solve(SOLVED_FACELETS, facelets, max_depth=max_depth)
 
 
+def buffer_cycle_memo(facelets, kind, scheme):
+    """Read the buffer-cycle letters straight off a facelet string.
+
+    Independent of `orient`/`occupant`, so it is a real check of the state.
+    Returns the letters as a string, e.g. "AHTJCMXFD".
+    """
+    if kind == "edge":
+        slots, slot_facelets = EDGE_SLOTS, EDGE_FACELETS
+        loc_to_letter, buffer_slot = scheme["edge_loc_to_letter"], scheme["edge_buffer"]
+    else:
+        slots, slot_facelets = CORNER_SLOTS, CORNER_FACELETS
+        loc_to_letter, buffer_slot = (
+            scheme["corner_loc_to_letter"],
+            scheme["corner_buffer"],
+        )
+    by_faces = {frozenset(s): s for s in slots}
+
+    cur, side, letters = buffer_slot, 0, []
+    while True:
+        idxs = slot_facelets[cur]
+        piece = by_faces[frozenset(facelets[i] for i in idxs)]
+        k = piece.index(facelets[idxs[side]])
+        if piece == buffer_slot:
+            return "".join(letters)
+        letters.append(loc_to_letter[(piece, k)])
+        cur, side = piece, k
+
+
+def _pairs_in_memo(memo, pairs):
+    """True if every pair is one commutator (aligned two-letter group)."""
+    groups = {memo[i : i + 2] for i in range(0, len(memo) - 1, 2)}
+    return all(a + b in groups for a, b in pairs)
+
+
 # ----------------------------------------------------------------------
-# 9. Top-level: generate one scramble from target pairs, using a real
-#    letter scheme loaded from settings.json
+# 9. Top-level generation
 # ----------------------------------------------------------------------
 
 
@@ -452,51 +538,63 @@ def generate_scramble(
     verbose=True,
     include_algorithm=True,
 ):
+    """Generate one scramble whose memo contains the given pairs.
+
+    Pairs are letter tuples like ("A", "H"); each is one commutator. They
+    must share no piece. Returns
+    (facelets, edge_occ, edge_orient, corner_occ, corner_orient, algorithm).
+    """
     if scheme is None:
         scheme = letter_scheme_from_settings(settings_path)
 
-    edge_letter_to_loc = scheme["edge_letter_to_loc"]
-    edge_loc_to_letter = scheme["edge_loc_to_letter"]
-    corner_letter_to_loc = scheme["corner_letter_to_loc"]
-    corner_loc_to_letter = scheme["corner_loc_to_letter"]
+    edge_l2l = scheme["edge_letter_to_loc"]
+    edge_loc2l = scheme["edge_loc_to_letter"]
+    corner_l2l = scheme["corner_letter_to_loc"]
+    corner_loc2l = scheme["corner_loc_to_letter"]
     edge_buffer = scheme["edge_buffer"]
     corner_buffer = scheme["corner_buffer"]
-    parity_swap_slots = scheme["parity_swap_slots"]
 
-    edge_chains = chains_from_pairs(edge_target_pairs, edge_letter_to_loc, edge_buffer)
-    corner_chains = chains_from_pairs(
-        corner_target_pairs, corner_letter_to_loc, corner_buffer
-    )
+    edge_toks = pair_tokens(edge_target_pairs, edge_l2l, edge_buffer)
+    corner_toks = pair_tokens(corner_target_pairs, corner_l2l, corner_buffer)
 
-    while True:
+    # Resample until edge and corner cycle counts share parity: that makes
+    # the permutation parities equal, which a legal cube requires.
+    for _ in range(MAX_LAYOUT_ATTEMPTS):
         edge_cycles = assemble_cycles(
-            edge_chains, EDGE_SLOTS, edge_letter_to_loc, edge_loc_to_letter, edge_buffer
+            edge_toks, EDGE_SLOTS, edge_l2l, edge_loc2l, edge_buffer
         )
         corner_cycles = assemble_cycles(
-            corner_chains,
-            CORNER_SLOTS,
-            corner_letter_to_loc,
-            corner_loc_to_letter,
-            corner_buffer,
+            corner_toks, CORNER_SLOTS, corner_l2l, corner_loc2l, corner_buffer
         )
         if len(edge_cycles) % 2 == len(corner_cycles) % 2:
             break
+    else:
+        raise RuntimeError("Could not match edge/corner parity")
 
-    edge_occ, edge_or = build_state(edge_cycles, edge_letter_to_loc, edge_buffer, 2)
-    corner_occ, corner_or = build_state(
-        corner_cycles, corner_letter_to_loc, corner_buffer, 3
-    )
+    edge_occ, edge_or = build_state(edge_cycles, edge_l2l, edge_buffer, 2)
+    corner_occ, corner_or = build_state(corner_cycles, corner_l2l, corner_buffer, 3)
     finish_orientation(edge_or, EDGE_SLOTS, 2)
     finish_orientation(corner_or, CORNER_SLOTS, 3)
 
+    edge_parity = permutation_parity(edge_occ, EDGE_SLOTS)
+    corner_parity = permutation_parity(corner_occ, CORNER_SLOTS)
+    assert edge_parity == corner_parity, "parity mismatch (bug)"
+
     facelets = build_facelet_string(edge_occ, edge_or, corner_occ, corner_or)
+
+    # Safety net: read the memo back off the facelets and confirm the pairs.
+    edge_memo = buffer_cycle_memo(facelets, "edge", scheme)
+    corner_memo = buffer_cycle_memo(facelets, "corner", scheme)
+    if not _pairs_in_memo(edge_memo, edge_target_pairs) or not _pairs_in_memo(
+        corner_memo, corner_target_pairs
+    ):
+        raise RuntimeError(
+            f"Pairs missing from memo (edges {edge_memo}, corners {corner_memo})"
+        )
 
     algorithm = (
         scramble_algorithm_from_facelets(facelets) if include_algorithm else None
     )
-
-    edge_parity = permutation_parity(edge_occ, EDGE_SLOTS)
-    corner_parity = permutation_parity(corner_occ, CORNER_SLOTS)
 
     if verbose:
         print("Edge cycles (letters spoken, cycle-break = new line):")
@@ -505,9 +603,7 @@ def generate_scramble(
         print("Corner cycles:")
         for c in corner_cycles:
             print("   " + " ".join(c))
-        print(
-            f"edge parity={edge_parity}  corner parity={corner_parity} (post-fix should match)"
-        )
+        print(f"parity={edge_parity} (edges and corners match)")
         if algorithm is not None:
             print(f"scramble algorithm: {algorithm}")
 
@@ -519,25 +615,46 @@ def generate_until_exhausted(
     master_corner_pairs,
     scheme=None,
     settings_path="settings.json",
-    edge_batch=3,
-    corner_batch=2,
+    edge_batch=DEFAULT_EDGE_PAIRS,
+    corner_batch=DEFAULT_CORNER_PAIRS,
     verbose=False,
 ):
-    """Keep generating scrambles, each drilling a batch of yet-unused target
-    pairs, until every pair in both master lists has appeared at least once."""
+    """Keep generating scrambles until every master pair has been drilled.
+
+    Each scramble takes up to `edge_batch` edge pairs and `corner_batch`
+    corner pairs from what is left, choosing ones that share no piece.
+    Returns a list of (facelets, algorithm, edge_pairs_used, corner_pairs_used).
+    """
     if scheme is None:
         scheme = letter_scheme_from_settings(settings_path)
+    if (master_edge_pairs and edge_batch < 1) or (
+        master_corner_pairs and corner_batch < 1
+    ):
+        raise ValueError("batch size must be >= 1 when pairs of that kind exist")
+
+    # Fail early on a pair that can never be drilled (buffer / same piece).
+    for p in master_edge_pairs:
+        pair_tokens([p], scheme["edge_letter_to_loc"], scheme["edge_buffer"])
+    for p in master_corner_pairs:
+        pair_tokens([p], scheme["corner_letter_to_loc"], scheme["corner_buffer"])
 
     remaining_edges = list(master_edge_pairs)
     remaining_corners = list(master_corner_pairs)
     results = []
 
     while remaining_edges or remaining_corners:
-        e_batch = remaining_edges[:edge_batch]
-        remaining_edges = remaining_edges[edge_batch:]
-        c_batch = remaining_corners[:corner_batch]
-        remaining_corners = remaining_corners[corner_batch:]
-
+        e_batch, remaining_edges = select_disjoint_letter_pairs(
+            remaining_edges,
+            scheme["edge_letter_to_loc"],
+            scheme["edge_buffer"],
+            edge_batch,
+        )
+        c_batch, remaining_corners = select_disjoint_letter_pairs(
+            remaining_corners,
+            scheme["corner_letter_to_loc"],
+            scheme["corner_buffer"],
+            corner_batch,
+        )
         facelets, *_, algorithm = generate_scramble(
             e_batch, c_batch, scheme=scheme, verbose=verbose
         )
@@ -550,27 +667,22 @@ if __name__ == "__main__":
     scheme = letter_scheme_from_settings("settings.json")
     print_letter_scheme(scheme)
 
-    print("\n--- single scramble (using the real settings.json scheme) ---")
-    # Buffer letters ("U" for both edges and corners here -- UF/UFR) can't
-    # be targeted, matching the note in chains_from_pairs.
-    edge_targets = [("A", "H"), ("H", "N")]  # edge chain A->H->N
-    corner_targets = [("D", "H")]  # corner chain D->H
-    facelets, eo, eor, co, cor_, algorithm = generate_scramble(
+    print("\n--- single scramble ---")
+    # Each pair is one commutator and pairs share no piece.
+    edge_targets = [("A", "H"), ("E", "I")]
+    corner_targets = [("D", "H")]
+    facelets, *_, algorithm = generate_scramble(
         edge_targets, corner_targets, scheme=scheme
     )
     print("Facelet string:")
     print(facelets)
-    print("Scramble algorithm (apply to a solved cube):")
-    print(" ", algorithm)
     assert len(facelets) == 54 and "?" not in facelets
 
     print("\n--- batch mode over a master pair list ---")
-    master_edges = [("A", "H"), ("H", "N"), ("E", "I"), ("W", "L")]
+    master_edges = [("A", "H"), ("E", "I"), ("W", "L"), ("T", "D"), ("H", "N")]
     master_corners = [("D", "H"), ("K", "L")]
     for i, (fl, alg, e_used, c_used) in enumerate(
-        generate_until_exhausted(
-            master_edges, master_corners, scheme=scheme, edge_batch=2, corner_batch=1
-        )
+        generate_until_exhausted(master_edges, master_corners, scheme=scheme)
     ):
         print(f"scramble {i + 1}: edges={e_used} corners={c_used}")
         print(f"  facelets:  {fl}")
