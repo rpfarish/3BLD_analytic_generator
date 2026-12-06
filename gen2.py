@@ -43,7 +43,6 @@ import random
 from pathlib import Path
 
 import kociemba
-
 from Letterscheme.letterscheme import LetterScheme
 
 # ----------------------------------------------------------------------
@@ -266,38 +265,41 @@ def chains_from_pairs(pairs, letter_to_loc, buffer_slot):
 def assemble_cycles(
     target_chains, all_slots, letter_to_loc, loc_to_letter, buffer_slot
 ):
-    used_slots = {letter_to_loc[l][0] for chain in target_chains for l in chain}
-    free_slots = [s for s in all_slots if s not in used_slots and s != buffer_slot]
-
-    filler_tokens = [
-        [loc_to_letter[(s, random.randrange(3 if all_slots is CORNER_SLOTS else 2))]]
-        for s in free_slots
-    ]
-
-    tokens = [list(c) for c in target_chains] + filler_tokens
-    random.shuffle(tokens)
-
-    cycles = [[tokens[0]]]
-    placed = len(tokens[0])
-    for token in tokens[1:]:
-        r = random.randrange(placed + 1)
-        if r == placed:
-            cycles.append([token])  # cycle break
-        else:
-            flat = 0
-            inserted = False
-            for cyc in cycles:
-                for ti, tk in enumerate(cyc):
-                    if flat <= r < flat + len(tk):
-                        cyc.insert(ti + 1, token)
-                        inserted = True
+    sides = 3 if all_slots is CORNER_SLOTS else 2
+    used = {letter_to_loc[l][0] for c in target_chains for l in c}
+    free = [s for s in all_slots if s not in used and s != buffer_slot]
+    while True:
+        tokens = [list(c) for c in target_chains]
+        tokens += [[loc_to_letter[(s, random.randrange(sides))]] for s in free]
+        random.shuffle(tokens)
+        cycles = [[tokens[0]]]
+        placed = len(tokens[0])
+        for token in tokens[1:]:
+            r = random.randrange(placed + 1)
+            if r == placed:
+                cycles.append([token])
+            else:
+                flat, inserted = 0, False
+                for cyc in cycles:
+                    for ti, tk in enumerate(cyc):
+                        if flat <= r < flat + len(tk):
+                            cyc.insert(ti + 1, token)
+                            inserted = True
+                            break
+                        flat += len(tk)
+                    if inserted:
                         break
-                    flat += len(tk)
-                if inserted:
-                    break
-        placed += len(token)
+            placed += len(token)
+        cycles = [[l for tk in cyc for l in tk] for cyc in cycles]
+        if all(set(c) <= set(cycles[0]) for c in target_chains):
+            return cycles
 
-    return [[l for tk in cyc for l in tk] for cyc in cycles]
+
+def finish_orientation(orient, all_slots, mod):
+    unset = [s for s in all_slots if s not in orient]
+    for s in unset[:-1]:
+        orient[s] = random.randrange(mod)
+    orient[unset[-1]] = (-sum(orient.values())) % mod
 
 
 # ----------------------------------------------------------------------
@@ -307,33 +309,19 @@ def assemble_cycles(
 
 
 def build_state(cycles, letter_to_loc, buffer_slot, mod):
-    occupant = {}
-    orient = {}
-    all_slots_hit = set()
-
-    for i, cyc in enumerate(cycles):
-        prev = buffer_slot if i == 0 else None
-        if i > 0:
-            prev = buffer_slot
-        if i == 0:
-            for letter in cyc:
-                slot, side = letter_to_loc[letter]
-                occupant[prev] = slot
-                orient[prev] = side
-                all_slots_hit.add(prev)
-                prev = slot
-            occupant[prev] = buffer_slot
-            all_slots_hit.add(prev)
-        else:
-            slots = [letter_to_loc[l][0] for l in cyc]
-            sides = [letter_to_loc[l][1] for l in cyc]
-            n = len(slots)
-            for k in range(n):
-                occupant[slots[k]] = slots[(k + 1) % n]
-                orient[slots[k]] = sides[(k + 1) % n]
-                all_slots_hit.add(slots[k])
-
-    return occupant, orient, all_slots_hit
+    occupant, orient = {}, {}
+    prev, s_in = buffer_slot, 0
+    for letter in cycles[0]:
+        slot, k = letter_to_loc[letter]
+        occupant[prev] = slot
+        orient[prev] = (s_in - k) % mod
+        prev, s_in = slot, k
+    occupant[prev] = buffer_slot
+    for cyc in cycles[1:]:
+        slots = [letter_to_loc[l][0] for l in cyc]
+        for j, s in enumerate(slots):
+            occupant[s] = slots[(j + 1) % len(slots)]
+    return occupant, orient
 
 
 # ----------------------------------------------------------------------
@@ -480,63 +468,35 @@ def generate_scramble(
         corner_target_pairs, corner_letter_to_loc, corner_buffer
     )
 
-    edge_cycles = assemble_cycles(
-        edge_chains, EDGE_SLOTS, edge_letter_to_loc, edge_loc_to_letter, edge_buffer
-    )
-    corner_cycles = assemble_cycles(
-        corner_chains,
-        CORNER_SLOTS,
-        corner_letter_to_loc,
-        corner_loc_to_letter,
-        corner_buffer,
-    )
+    while True:
+        edge_cycles = assemble_cycles(
+            edge_chains, EDGE_SLOTS, edge_letter_to_loc, edge_loc_to_letter, edge_buffer
+        )
+        corner_cycles = assemble_cycles(
+            corner_chains,
+            CORNER_SLOTS,
+            corner_letter_to_loc,
+            corner_loc_to_letter,
+            corner_buffer,
+        )
+        if len(edge_cycles) % 2 == len(corner_cycles) % 2:
+            break
 
-    edge_occ, edge_or, edge_hit = build_state(
-        edge_cycles, edge_letter_to_loc, edge_buffer, 2
-    )
-    corner_occ, corner_or, corner_hit = build_state(
+    edge_occ, edge_or = build_state(edge_cycles, edge_letter_to_loc, edge_buffer, 2)
+    corner_occ, corner_or = build_state(
         corner_cycles, corner_letter_to_loc, corner_buffer, 3
     )
-
-    target_edge_slots = {edge_letter_to_loc[l][0] for c in edge_chains for l in c}
-    target_corner_slots = {corner_letter_to_loc[l][0] for c in corner_chains for l in c}
-
-    complete_state(
-        edge_occ, edge_or, edge_hit, EDGE_SLOTS, edge_buffer, 2, target_edge_slots
-    )
-    complete_state(
-        corner_occ,
-        corner_or,
-        corner_hit,
-        CORNER_SLOTS,
-        corner_buffer,
-        3,
-        target_corner_slots,
-    )
-
-    edge_parity = permutation_parity(edge_occ, EDGE_SLOTS)
-    corner_parity = permutation_parity(corner_occ, CORNER_SLOTS)
-    if edge_parity != corner_parity:
-        free_edges = [s for s in EDGE_SLOTS if s not in target_edge_slots]
-        if len(free_edges) >= 2:
-            fix_parity(
-                edge_occ,
-                edge_or,
-                EDGE_SLOTS,
-                target_edge_slots,
-                corner_parity,
-                preferred_pair=parity_swap_slots,
-            )
-        else:
-            fix_parity(
-                corner_occ, corner_or, CORNER_SLOTS, target_corner_slots, edge_parity
-            )
+    finish_orientation(edge_or, EDGE_SLOTS, 2)
+    finish_orientation(corner_or, CORNER_SLOTS, 3)
 
     facelets = build_facelet_string(edge_occ, edge_or, corner_occ, corner_or)
 
     algorithm = (
         scramble_algorithm_from_facelets(facelets) if include_algorithm else None
     )
+
+    edge_parity = permutation_parity(edge_occ, EDGE_SLOTS)
+    corner_parity = permutation_parity(corner_occ, CORNER_SLOTS)
 
     if verbose:
         print("Edge cycles (letters spoken, cycle-break = new line):")
