@@ -217,8 +217,6 @@ for pair in cycles:
     a, b = pair[first], pair[second]
     cycles_flat.extend((a, b))
 
-cycles_flat.append(cur_loc)
-
 
 print(edge_ori, edge_perm)
 remaining_edge_slots = set(EDGE_SLOTS)
@@ -228,12 +226,12 @@ remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
 first_cycle_len = sample_first_cycle_length(12, required_pair_count)
 first_cycle_len -= first_cycle_len % 2
 
-placeholders = [[None, None]] * (first_cycle_len - len(cycles_flat))
+placeholders = [None] * ((first_cycle_len - len(cycles_flat)) // 2)
 print(first_cycle_len)
 print(cycles_flat)
 print(placeholders)
 
-combined_cycles: list[str | list[None]] = cycles + placeholders
+combined_cycles: list[str | None] = cycles + placeholders
 random.shuffle(combined_cycles)
 print("combined_cycles", combined_cycles)
 
@@ -242,14 +240,31 @@ m = len(cycles[-1])
 first, second = slice(m // 2), slice(m // 2, None)
 
 for pair in combined_cycles:
-    a, b = pair[first], pair[second]
+    if pair is None:
+        a, b = None, None
+    else:
+        a, b = pair[first], pair[second]
+
+    print("A", a, "B", b)
     combined_cycles_flat.extend((a, b))
 
 combined_cycles_flat.append(cur_loc)
 print("combined_cycles_flat", combined_cycles_flat)
 
-# Pick cycles but the target cycles can't all be together at the start That'd be :(
-for sticker in cycles_flat:
+
+for p in cycles_flat:
+    remaining_edge_slots.discard(rotate_to_buffer(p, buff))
+
+print("before loop", remaining_edge_slots)
+
+for sticker in combined_cycles_flat:
+    if sticker is None:
+        sticker = random.choice(tuple(remaining_edge_slots))
+        remaining_edge_slots.discard(sticker)
+        inv = random.choice((-1, 1))
+        sticker: str = sticker[::inv]
+        print("sticker", type(sticker), sticker)
+
     i = CubeNamedState[cur_loc].value
     j = CubeNamedState[sticker].value
 
@@ -257,9 +272,21 @@ for sticker in cycles_flat:
     edge_ori[i] = is_not_oriented(is_edge_ori(cur_loc), is_edge_ori(sticker))
     edge_perm[i] = j
 
-    remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
     cur_loc = sticker
 
+
+# Pick cycles but the target cycles can't all be together at the start That'd be :(
+# for sticker in cycles_flat:
+#     i = CubeNamedState[cur_loc].value
+#     j = CubeNamedState[sticker].value
+#
+#     # Get ori for edge after it gets placed (0 is oriented)
+#     edge_ori[i] = is_not_oriented(is_edge_ori(cur_loc), is_edge_ori(sticker))
+#     edge_perm[i] = j
+#
+#     remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
+#     cur_loc = sticker
+#
 
 print(edge_ori, edge_perm)
 print(remaining_edge_slots)
