@@ -1,206 +1,20 @@
-"""
-What letters to drill for edges and corners
-Easier to go through edge example first.
-Identify how long to make the cycle: let's just say 3 for now
-Then pick pairs to fill the slots
-
-Put pairs onto a blank 9 x 6 cube state
-Translate cube into kociemba cube string
-Generate scram
-...
-Profit.
-"""
-
-import sys
+import random
 from collections import defaultdict
 from enum import IntEnum
-from random import choice, shuffle
+from math import exp
 
 import kociemba
+from Commands.commands import select_cycles
 from dlin.tracer import rotate_to_buffer
 from Settings.settings import Settings
 from Ui.interface import CLIInterface
 
 ui = CLIInterface()
-
 settings = Settings(ui)
-
-
-def select_cycles(
-    categorize_cycles: dict[tuple[str, str], list[str]],
-    max_cycle_len: int = 3,
-) -> list[str]:
-    keys = list(categorize_cycles.keys())
-    shuffle(keys)  # randomness lives here
-
-    used = set()
-    cycles = []
-    for a, b in keys:
-        if len(cycles) >= max_cycle_len:
-            break
-        if a not in used and b not in used:
-            cycles.append(choice(categorize_cycles[(a, b)]))
-            used.add(a)
-            used.add(b)
-
-    return cycles
-
-
-algs = ["UBLD", "RUFD", "BUDL", "DFUR"]
-# algs = [algs[0]]
-categorize_cycles: dict[tuple[str, str], list[str]] = defaultdict(list)
-buffer_weight = {buf: i for i, buf in enumerate(settings.dlin_buffers["edge"])}
-
-buff = settings.dlin_buffers["corner"]
-if not algs:
-    sys.exit(0)
-
-m = len(algs[-1])
-first = slice(m // 2)
-second = slice(m // 2, None)
-
-for pair in algs:
-    a, b = pair[first], pair[second]
-    ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
-    x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
-    categorize_cycles[(x, y)].append(a + b)
-
-cycles = select_cycles(categorize_cycles, 3)
-print(cycles)
-
-
-def is_edge_ori(pair: str) -> bool:
-    if pair.startswith(("U", "D")):
-        return True
-
-    return pair.startswith(("F", "B")) and not pair.endswith(("U", "D"))
-
-
-edge_ori = [0] * 12
-edge_perm = list(range(12))
-# INFO: Order goes from UB clockwise then DF clockwise then FR clockwise
-
-
-class CubeNamedState(IntEnum):
-    UB = 0
-    BU = 0
-    UR = 1
-    RU = 1
-    UF = 2
-    FU = 2
-    UL = 3
-    LU = 3
-    DF = 4
-    FD = 4
-    DR = 5
-    RD = 5
-    DB = 6
-    BD = 6
-    DL = 7
-    LD = 7
-    FR = 8
-    RF = 8
-    FL = 9
-    LF = 9
-    BL = 10
-    LB = 10
-    BR = 11
-    RB = 11
-
-
-"""
-Should edge be oriented?
-If first pair in cycle then normally yes
-
-What about second and onward?
-Well the second pair loc needs to be oriented in a way such that you preseve the cycle
-EG you had CA then UB needs to have the next edge.
-But should that edge be flipped or not?
-Well if the next pair was BE then no UB should have oriented edge
-So 0 + 0 = 0
-What about CA MD?
-0 + 1 = 1
-So UB here should be unoriented.
-
-
-What about if you had BU as a target?
-CZ BE
-1 + 0  = 1
-
-CZ MD
-1 + 1 = 0 mod 2
-
-This confirms what I had thought.
-
-
-CZ MD
-
-Track if the sticker is oriented not just the piece itself???
-UF C: 0 n/a ori 0 = 0
-DF Z: 1 prev C ori 0 = 1
-UB M: 1 prev Z ori 1 = 0
-UR
-UL
-
-sticker: where it needs to go
-C: UF
-DF:
-
-like if the target sticker is diff than the ori version of the sticker then
-it needs flipped
-
-target location != oriented version + if target sticker is not ori
-0+0 = 0
-0+1 = 1
-1+1 = 0
-1+0 = 1
-0+0 = 0
-
-
-no I think it's like this
-is source ori == dest ori and if location it's going is diff from oriented version
-then invert it
-"""
-
-# TODO: switch this to be settings buffer
-cur_loc = "UF"
-cycles_flat = []
-
-
-m = len(cycles[-1])
-first = slice(m // 2)
-second = slice(m // 2, None)
-
-
-for pair in cycles:
-    a, b = pair[first], pair[second]
-    cycles_flat.extend((a, b))
-
-cycles_flat.append(cur_loc)
-
-print(cycles_flat)
-
-# edge_ori = [0] * 12
-# edge_perm = list(range(12))
 
 
 KOCIEMBA_ORDER = "URFDLB"
 
-
-FACE_BASE = {"U": 0, "R": 9, "F": 18, "D": 27, "L": 36, "B": 45}
-
-CORNER_SLOTS = ["URF", "UFL", "ULB", "UBR", "DFR", "DLF", "DBL", "DRB"]
-CORNER_FACELETS = {
-    "URF": (8, 9, 20),
-    "UFL": (6, 18, 38),
-    "ULB": (0, 36, 47),
-    "UBR": (2, 45, 11),
-    "DFR": (29, 26, 15),
-    "DLF": (27, 44, 24),
-    "DBL": (33, 53, 42),
-    "DRB": (35, 17, 51),
-}
-CORNER_COLORS = {name: tuple(name) for name in CORNER_SLOTS}
 
 EDGE_SLOTS = ["UB", "UR", "UF", "UL", "DF", "DR", "DB", "DL", "FR", "FL", "BL", "BR"]
 EDGE_INDICES = {i: edge for i, edge in enumerate(EDGE_SLOTS)}
@@ -226,19 +40,11 @@ SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
 def make_cubestring(edge_ori, edge_perm) -> str:
     state = list(SOLVED_FACELETS)
 
-    for i, target_edge in enumerate(EDGE_SLOTS):
-        ori = edge_ori[i]
-        perm = edge_perm[i]
+    for i, target in enumerate(EDGE_SLOTS):
+        c1, c2 = EDGE_COLORS[EDGE_INDICES[edge_perm[i]]]
+        a, b = EDGE_FACELETS[target]
 
-        c1, c2 = EDGE_COLORS[EDGE_INDICES[perm]]
-
-        if ori:
-            c1, c2 = c2, c1
-
-        a, b = EDGE_FACELETS[target_edge]
-
-        state[a] = c1
-        state[b] = c2
+        state[a], state[b] = (c2, c1) if edge_ori[i] else (c1, c2)
 
     return "".join(state)
 
@@ -247,44 +53,222 @@ def is_not_oriented(dest: bool, sticker: bool) -> int:
     return int(dest != sticker)
 
 
+def sample_first_cycle_length(
+    num_cubies: int,
+    required_pair_count: int,
+    rng=random,
+) -> int:
+    """
+    Sample a cycle length (excluding the buffer) from a bell curve over
+    [0, num_cubies - 1], truncated to lengths >= 2 * required_pair_count.
+    """
+    low = 2 * required_pair_count
+    high = num_cubies - 1
+
+    if num_cubies < 2 or required_pair_count < 0 or low > high:
+        raise ValueError("Invalid num_cubies / required_pair_count")
+
+    mean = high / 2
+    std_dev = high / 4
+
+    lengths = range(low, high + 1)
+    weights = [exp(-0.5 * ((n - mean) / std_dev) ** 2) for n in lengths]
+    return rng.choices(lengths, weights)[0]
+
+
+algs = ["UBLD", "RUFD", "BUDL", "DFUR"]
+algs = [
+    "RFBD",
+    "DLBD",
+    "UBLF",
+    "ULDB",
+    "BUDF",
+    "FDRB",
+    "LDUL",
+    "FLBD",
+    "RFBR",
+    "RFLB",
+    "RBFL",
+    "URRF",
+    "DRRU",
+    "DFBU",
+    "LDLU",
+    "FRBU",
+    "RFDR",
+    "LBRD",
+    "LULB",
+    "RUUL",
+    "LBUB",
+    "BDLB",
+    "LUBD",
+    "DBLF",
+    "RURF",
+    "LDBD",
+    "UBBR",
+    "LBFR",
+    "UBRB",
+    "DRUB",
+    "LDLF",
+    "LUBU",
+    "LURB",
+    "DRLU",
+    "RBRD",
+    "UBFL",
+    "RDBR",
+    "RDRU",
+    "LBDF",
+    "DLRD",
+    "FLBL",
+    "FRLB",
+    "DBUR",
+    "FRDB",
+    "LFBL",
+    "LFFR",
+    "BDUR",
+    "RFUR",
+    "DRFD",
+    "FRBL",
+    "DBDR",
+    "RBDF",
+    "DFBL",
+    "BDFD",
+    "BRBD",
+    "DBFL",
+    "BLUL",
+    "FDBU",
+    "DLFR",
+    "BUBD",
+    "UBLB",
+    "URUB",
+    "RDBD",
+    "BLFR",
+    "DBLU",
+    "LFRB",
+    "ULLD",
+    "RUDR",
+    "RBLU",
+    "RFRD",
+    "DRUL",
+    "RFUB",
+    "LFDL",
+    "FDDB",
+    "BLFL",
+    "RDLB",
+    "RBUL",
+    "LFDR",
+    "RURD",
+    "ULRF",
+    "FDBL",
+    "BLUR",
+    "BLBR",
+    "FLDR",
+]
+
+categorize_cycles: dict[tuple[str, str], list[str]] = defaultdict(list)
+buffer_weight = {buf: i for i, buf in enumerate(settings.dlin_buffers["edge"])}
+
+buff = settings.dlin_buffers["corner"]
+
+m = len(algs[-1])
+first, second = slice(m // 2), slice(m // 2, None)
+
+for pair in algs:
+    a, b = pair[first], pair[second]
+    ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
+    x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
+    categorize_cycles[(x, y)].append(a + b)
+
+required_pair_count = 3
+cycles = select_cycles(categorize_cycles, required_pair_count)
+print(cycles)
+
+
+def is_edge_ori(pair: str) -> bool:
+    return pair[0] in "UD" or pair[0] in "FB" and pair[1] not in "UD"
+
+
+edge_ori = [0] * 12
+edge_perm = list(range(12))
+
+
+class CubeNamedState(IntEnum):
+    UB = BU = 0
+    UR = RU = 1
+    UF = FU = 2
+    UL = LU = 3
+    DF = FD = 4
+    DR = RD = 5
+    DB = BD = 6
+    DL = LD = 7
+    FR = RF = 8
+    FL = LF = 9
+    BL = LB = 10
+    BR = RB = 11
+
+
+# TODO: switch this to be settings buffer
+cur_loc = "UF"
+cycles_flat = []
+
+m = len(cycles[-1])
+first, second = slice(m // 2), slice(m // 2, None)
+
+for pair in cycles:
+    a, b = pair[first], pair[second]
+    cycles_flat.extend((a, b))
+
+cycles_flat.append(cur_loc)
+
+
 print(edge_ori, edge_perm)
-# NOTE: target location != oriented version + if target sticker is not ori
+remaining_edge_slots = set(EDGE_SLOTS)
+remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
+
+# make cycle len even
+first_cycle_len = sample_first_cycle_length(12, required_pair_count)
+first_cycle_len -= first_cycle_len % 2
+
+placeholders = [None] * (first_cycle_len - len(cycles_flat))
+print(first_cycle_len)
+print(cycles_flat)
+print(placeholders)
+
+combined_cycles = cycles_flat + placeholders
+random.shuffle(combined_cycles)
+print(combined_cycles)
+
+
+# Pick cycles but the target cycles can't all be together at the start That'd be :(
 for sticker in cycles_flat:
-    # print(sticker)
-    # i = CubeNamedState[cur_loc].value
-    # j = CubeNamedState[sticker].value
-    # print("index", i, j)
-    #
-    # new_ori = is_edge_ori(sticker) != is_edge_ori(cur_loc)
-    # new_ori = int(
-    #     not new_ori
-    #     if is_edge_ori(cur_loc) == rotate_to_buffer(cur_loc, buff)
-    #     else new_ori
-    # )
-    #
-    # edge_ori[i] = new_ori
-    #
-    # print(is_edge_ori(cur_loc), rotate_to_buffer(cur_loc, buff), is_edge_ori(sticker))
-    # edge_perm[i] = j
-    # cur_loc = sticker
-    # print("cur loc", cur_loc)
-
-    # is the sticker on the piece where we are putting the target sticker oriented?
-    dest_ori = is_edge_ori(cur_loc)
-    sticker_ori = is_edge_ori(sticker)
-    print("DEST", cur_loc, dest_ori, "STICKER", sticker, sticker_ori)
-    new_sticker_ori = is_not_oriented(dest_ori, sticker_ori)
-    print("NEW STICKER ORI", new_sticker_ori)
-
     i = CubeNamedState[cur_loc].value
-    edge_ori[i] = new_sticker_ori
-
     j = CubeNamedState[sticker].value
+
+    # Get ori for edge after it gets placed (0 is oriented)
+    edge_ori[i] = is_not_oriented(is_edge_ori(cur_loc), is_edge_ori(sticker))
     edge_perm[i] = j
 
+    remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
     cur_loc = sticker
 
+
 print(edge_ori, edge_perm)
+print(remaining_edge_slots)
+
+
+def random_layout(pieces, positions, sides):
+    open_pos = list(positions)
+    open_pcs = list(pieces)
+    placement = {}
+    while open_pos:
+        p = open_pos.pop(random.randrange(len(open_pos)))
+        c = open_pcs.pop(random.randrange(len(open_pcs)))
+        placement[p] = (c, random.randrange(sides))
+    return placement
+
+
+# NOTE: we first decide "main" cycle then randomly pick the rest
+# This won't work for when we start doing it for floating tho
+# We will need to start using the buffer order to keep prebuffers normalize
 
 facelets = make_cubestring(edge_ori, edge_perm)
 max_depth = 24
