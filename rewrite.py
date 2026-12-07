@@ -228,15 +228,25 @@ remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
 first_cycle_len = sample_first_cycle_length(12, required_pair_count)
 first_cycle_len -= first_cycle_len % 2
 
-placeholders = [None] * (first_cycle_len - len(cycles_flat))
+placeholders = [[None, None]] * (first_cycle_len - len(cycles_flat))
 print(first_cycle_len)
 print(cycles_flat)
 print(placeholders)
 
-combined_cycles = cycles + placeholders
+combined_cycles: list[str | list[None]] = cycles + placeholders
 random.shuffle(combined_cycles)
 print("combined_cycles", combined_cycles)
 
+combined_cycles_flat = []
+m = len(cycles[-1])
+first, second = slice(m // 2), slice(m // 2, None)
+
+for pair in combined_cycles:
+    a, b = pair[first], pair[second]
+    combined_cycles_flat.extend((a, b))
+
+combined_cycles_flat.append(cur_loc)
+print("combined_cycles_flat", combined_cycles_flat)
 
 # Pick cycles but the target cycles can't all be together at the start That'd be :(
 for sticker in cycles_flat:
