@@ -233,9 +233,9 @@ print(first_cycle_len)
 print(cycles_flat)
 print(placeholders)
 
-combined_cycles = cycles_flat + placeholders
+combined_cycles = cycles + placeholders
 random.shuffle(combined_cycles)
-print(combined_cycles)
+print("combined_cycles", combined_cycles)
 
 
 # Pick cycles but the target cycles can't all be together at the start That'd be :(
