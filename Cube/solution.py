@@ -1,5 +1,5 @@
 import dlin
-from interface import CLIInterface
+from Ui.interface import CLIInterface
 
 from Cube.dlin_float import (
     find_optimal_combinations,
@@ -205,6 +205,13 @@ class Solution:
         # Primary memo
         self.ui.result("Scramble", self.scramble)
 
+        # Draw Scramble
+
+        c = Memo(self.scramble)
+        self.ui.cube_from_cube_string(c.get_faces_colors())
+
+        self.ui.blank_line()
+
         flipped = {
             edge["buffer"]: edge["orientation"]
             for edge in trace["edge"]
@@ -215,7 +222,7 @@ class Solution:
             for corner in trace["corner"]
             if corner["type"] == "misoriented"
         }
-        self.ui.result("Edges", " ".join(solution["edges"]) or "(none)")
+        self.ui.result("edges", " ".join(solution["edges"]) or "(none)")
 
         if flipped:
             self.ui.result("Flipped edges", "  ".join(flipped))

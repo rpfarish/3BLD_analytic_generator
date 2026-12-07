@@ -173,7 +173,7 @@ def convert_letterpairs(
         return_type: 'set' or 'list' for return format
     """
     if direction == "letter_to_loc" and piece_type is None:
-        raise Exception("Cannot convert from letter to location without piece type")
+        raise ValueError("Cannot convert from letter to location without piece type")
 
     if piece_type is not None and piece_type not in ("corners", "edges"):
         raise ValueError(
@@ -182,9 +182,15 @@ def convert_letterpairs(
 
     converted_set = set()
     converted_list = []
+    if not to_convert:
+        raise ValueError("to_convert must not be empty")
+
+    m = len(to_convert[-1])
+    first = slice(m // 2)
+    second = slice(m // 2, None)
     for pair in to_convert:
         # Split the pair in half
-        a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
+        a, b = pair[first], pair[second]
         converted_a, converted_b = "", ""
 
         if direction == "loc_to_letter":

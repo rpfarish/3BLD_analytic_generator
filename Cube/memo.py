@@ -1,9 +1,9 @@
 import random
 from typing import Optional
 
-from interface import CLIInterface
 from Letterscheme.letterscheme import LetterScheme
 from Settings.settings import Buffers
+from Ui.interface import CLIInterface
 
 from Cube import Cube
 

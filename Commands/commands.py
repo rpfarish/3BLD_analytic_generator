@@ -10,15 +10,16 @@ from Cube import Memo
 from Cube.solution import Solution
 from dlin.tracer import rotate_face_precedence, rotate_to_buffer
 from Drill.drill import Drill, DrillConfig
-from interface import CLIInterface
+from Drill.scramble_generator import letter_scheme_from_settings
 from Letterscheme.letterscheme import (
     LetterScheme,
     convert_letterpairs,
     sort_face_precedence,
 )
 from Settings.settings import Settings
+from Ui.interface import CLIInterface
 
-DEFAULT_DRILL_SAVE = Path(".cache/drill_save.json")
+DEFAULT_DRILL_SAVE = Path("cache/drill_save.json")
 
 
 def remove_corner_piece(target_list, piece, letter_scheme):
@@ -196,6 +197,7 @@ class Commands:
                     )
                     result = cur_comm or "Not listed!"
                     print(f"{list_name.title():<{max_len}} {let1 + let2}: {result}")
+                print()
 
             if not rapid:
                 return
@@ -263,11 +265,46 @@ class Commands:
 
         if "-b" in args:
             self.drill_both(args, buffers, freq, use_pseudoswap=use_pseudoswap)
+            print("drilling both")
 
         elif "-c" in args or "-corner" in args:
             self.drill_corners(args, buffers, freq)
         elif "-e" in args or "-edge" in args:
             self.drill_edges(args, buffers, freq)
+
+    def pair_drill(self, args: list[str]) -> None:
+        """Pair: pg [-c | -e]
+        Description:
+            Drills every valid letter pair of the current letter scheme once
+            per shuffled cycle (no doubles, no two letters on the same piece,
+            nothing on the buffer piece). Progress is saved per piece type
+            and buffer, and a finished cycle reshuffles automatically.
+            Enter marks a pair done, s shows stats, q quits.
+        Options:
+            -c  Corner pairs (uses the corner buffer from settings)
+            -e  Edge pairs (uses the edge buffer from settings)
+        Aliases:
+            pg
+        Usage:
+            pg -c
+            pg -e
+        """
+        flags = {arg.lower() for arg in args}
+        corners = bool(flags & {"-c", "-corner"})
+        edges = bool(flags & {"-e", "-edge"})
+
+        if corners == edges:
+            self.ui.info(self.pair_drill.__doc__)
+            return
+
+        piece_type = "corners" if corners else "edges"
+        buffer = self.settings.buffers["corner_buffer" if corners else "edge_buffer"]
+
+        Drill(
+            self.ui,
+            letter_scheme=self.settings.letter_scheme,
+            cur_settings=self.settings,
+        ).drill_letter_pairs(piece_type, buffer)
 
     def get_corner_algs(self, buffers):
 
@@ -349,11 +386,13 @@ class Commands:
         }
 
         buff = self.settings.dlin_buffers["corner"]
-        print("BUFFERS dlin", buff)
+
+        m = len(algs[-1])
+        first = slice(m // 2)
+        second = slice(m // 2, None)
         for pair in algs:
-            a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
+            a, b = pair[first], pair[second]
             ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
-            print("rotate_to_buffer", ra, rb)
             x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
             categorize_cycles[(x, y)].append(a + b)
 
@@ -449,8 +488,11 @@ class Commands:
             buf: i for i, buf in enumerate(self.settings.dlin_buffers["edge"])
         }
 
+        m = len(algs[-1])
+        first = slice(m // 2)
+        second = slice(m // 2, None)
         for pair in algs:
-            a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
+            a, b = pair[first], pair[second]
             ra, rb = rotate_face_precedence(a), rotate_face_precedence(b)
             x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
             categorize_cycles[(x, y)].append(a + b)
@@ -473,25 +515,10 @@ class Commands:
         )
 
     def drill_both(self, args, buffers, freq, use_pseudoswap):
-        """
-        def _run_sticker_drill_loop_both(
-            self,
-            corner_algs_to_drill: set[str],
-            edge_algs_to_drill: set[str],
-            letter_scheme: LetterScheme | None,
-            corner_buffer: str | None,
-            edge_buffer: str | None,
-            get_corner_memo_fn: MemoFn,
-            get_edge_memo_fn: MemoFn,
-
-
-        """
-
-        # start = time.time()
         corner_algs = self.get_corner_algs(buffers)
         edge_algs = self.get_edge_algs(buffers)
-        # elapsed = time.time() - start
-        # print(f"Elapsed Time to get algs: {elapsed:.6f} seconds")
+        scheme = letter_scheme_from_settings("settings.json")
+        print("command drill both")
 
         Drill(self.ui)._run_sticker_drill_loop_both(
             corner_algs_to_drill=corner_algs,
@@ -499,6 +526,7 @@ class Commands:
             letter_scheme=LetterScheme(),
             corner_buffer=buffers["corner_buffer"],
             edge_buffer=buffers["edge_buffer"],
+            scheme=scheme,
             use_pseudoswap=use_pseudoswap,
         )
 
@@ -508,12 +536,12 @@ class Commands:
         commands = [
             ["memo, m", "Memorize a cube scramble"],
             ["drill, d", "Practice specific stickers"],
+            ["pg", "Drill letter pairs (-c corners, -e edges)"],
             ["cbuff, cb", "Drill floating buffers with cycle breaks"],
-            ["letterscheme, ls", "Display the current letter scheme"],
-            ["buffer, b, buff", "Drill buffer cases"],
-            ["comm, c", "Look up a commutator"],
-            ["timeup", "Display running time of program"],
+            # ["buffer, b, buff", "Drill buffer cases"],
+            # ["comm, c", "Look up a commutator"],
             # ["algs, a", "Drill custom algorithms (comma-separated)"],
+            # ["cyclebreak, cb", "Practice cycle breaks"],
             # ["twist, t", "Drill corner twists"],
             # ["flip", "Drill edge flips"],
             # ["ltct", "Last Two Corner Twist drill"],
@@ -522,9 +550,9 @@ class Commands:
             # ["alger", "Generate random algorithms"],
             # ["arb", "Get random buffer"],
             # ["time, timeup", "Show session duration"],
-            ["reload", "Reload settings from file"],
-            ["clear", "Clear the screen"],
-            ["quit, q, exit", "Exit the application"],
+            # ["reload", "Reload settings from file"],
+            # ["clear", "Clear the screen"],
+            # ["qself.uit, q, exit", "Exit the application"],
             ["help, h, ?", "Display this help message"],
         ]
 
@@ -546,7 +574,7 @@ class Commands:
             self.ui.info(self.drill_cycle_breaks.__doc__)
             return
 
-        buffer = args[0]
+        buffer = args[0].upper()
 
         if len(buffer) == 2:
             buffer_order = self.settings.buffer_order["edges"]
@@ -557,7 +585,7 @@ class Commands:
 
     def drill_buffer(
         self,
-        args,
+        args: list[str],
         file_comms,
         filename: str | Path | None = None,
         buffer_order=None,
@@ -677,4 +705,4 @@ class Commands:
         if len(buffer) == 3:
             drill.drill_corner_buffer(buffer, config=cfg, file_comms=file_comms)
         else:
-            drill.drill_edge_buffer(file_comms, buffer, config=cfg)
+            drill.drill_edge_buffer(buffer, config=cfg, file_comms=file_comms)

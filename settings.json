@@ -55,7 +55,7 @@
   },
   "buffer_order": {
     "edges": ["UF", "UB", "UR", "UL", "DF", "DB", "FR", "FL", "DR", "DL"],
-    "corners": ["UFR", "UBR", "UBL", "UFL", "RDF", "RDB"]
+    "corners": ["UFR", "UFL", "UBR", "UBL", "RDF", "RDB"]
   },
   "comm_files": {
     "Max": {
@@ -69,7 +69,7 @@
       "name": "Charlie",
       "spreadsheet": "Charlie Eggins's blind algs (Private Sheet).xlsx",
       "cols_first": true,
-      "enabled": false
+      "enabled": true
     },
 
     "Elliott": {

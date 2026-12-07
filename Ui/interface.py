@@ -34,6 +34,50 @@ class OutputMode(Enum):
 
 
 class CLIInterface:
+    CUBE_BG: ClassVar = {
+        "U": "\033[30;48;5;231m",
+        "R": "\033[97;48;5;196m",
+        "F": "\033[30;48;5;40m",
+        "D": "\033[30;48;5;226m",
+        "L": "\033[30;48;5;214m",
+        "B": "\033[97;48;5;21m",
+    }
+    CUBE_BLACK: ClassVar = "\033[48;5;16m"
+    CUBE_W: ClassVar = 2
+    CUBE_H: ClassVar = 1
+    CUBE_GAP_X: ClassVar = 0
+    CUBE_GAP_Y: ClassVar = 0
+    CUBE_SEP: ClassVar = 1
+
+    CUBE_EDGE_COLORS: ClassVar = {
+        0: ("U", "F"),
+        1: ("U", "B"),
+        2: ("U", "R"),
+        3: ("U", "L"),
+        4: ("D", "F"),
+        5: ("D", "R"),
+        6: ("D", "B"),
+        7: ("D", "L"),
+        8: ("F", "R"),
+        9: ("F", "L"),
+        10: ("B", "L"),
+        11: ("B", "R"),
+    }
+
+    CUBE_EDGE_FACELETS: ClassVar = {
+        0: ("U8", "F2"),
+        1: ("U2", "B2"),
+        2: ("U6", "R2"),
+        3: ("U4", "L2"),
+        4: ("D2", "F8"),
+        5: ("D6", "R8"),
+        6: ("D8", "B8"),
+        7: ("D4", "L8"),
+        8: ("F6", "R4"),
+        9: ("F4", "L6"),
+        10: ("B6", "L4"),
+        11: ("B4", "R6"),
+    }
     """Centralized interface for all CLI user interactions.
 
     Handles formatting, logging, and output consistently.
@@ -301,6 +345,104 @@ class CLIInterface:
     def blank_line(self, count: int = 1) -> None:
         """Print blank lines."""
         print("\n" * (count - 1))  # noqa: T201
+
+    @classmethod
+    def edges_to_facelet_string(cls, perm: list[int], ori: list[int]) -> str:
+        """Build a 54-char URFDLB facelet string from edge permutation and orientation.
+
+        perm[pos] = edge cubie at position pos
+        ori[pos] = 0 (oriented) or 1 (flipped)
+
+        Edge numbering:
+            0 UF, 1 UB, 2 UR, 3 UL, 4 DF, 5 DR,
+            6 DB, 7 DL, 8 FR, 9 FL, 10 BL, 11 BR
+        """
+        faces = "URFDLB"
+        facelets = {f"{f}{i}": f for f in faces for i in range(1, 10)}
+
+        for pos in range(12):
+            colors = list(cls.CUBE_EDGE_COLORS[perm[pos]])
+            if ori[pos]:
+                colors.reverse()
+            f1, f2 = cls.CUBE_EDGE_FACELETS[pos]
+            facelets[f1] = colors[0]
+            facelets[f2] = colors[1]
+
+        return "".join(facelets[f"{f}{i}"] for f in faces for i in range(1, 10))
+
+    @classmethod
+    def _cube_gap(cls, n: int) -> str:
+        return f"{cls.CUBE_BLACK}{' ' * n}{cls.RESET}"
+
+    @classmethod
+    def _cube_sticker_line(cls, c: str) -> str:
+        return f"{cls.CUBE_BG[c]}{' ' * cls.CUBE_W}{cls.RESET}"
+
+    @classmethod
+    def _cube_face_lines(cls, stickers: str, plain: bool = False) -> list[str]:
+        if plain:
+            return [" ".join(stickers[3 * r : 3 * r + 3]) for r in range(3)]
+
+        lines = []
+        for r in range(3):
+            for _ in range(cls.CUBE_H):
+                lines.append(
+                    cls._cube_gap(cls.CUBE_GAP_X).join(
+                        cls._cube_sticker_line(stickers[3 * r + c]) for c in range(3)
+                    ),
+                )
+            if r < 2:
+                lines.extend(
+                    cls._cube_gap(3 * cls.CUBE_W + 2 * cls.CUBE_GAP_X)
+                    for _ in range(cls.CUBE_GAP_Y)
+                )
+        return lines
+
+    def cube_from_cube_string(self, cube: str) -> None:
+        """Display a 54-character Kociemba facelet string (URFDLB order)."""
+        if len(cube) != 54:
+            msg = "Cube string must have length 54."
+            raise ValueError(msg)
+
+        plain = not (self.output_mode == OutputMode.COLORED and sys.stdout.isatty())
+
+        faces = {
+            "U": cube[0:9],
+            "R": cube[9:18],
+            "F": cube[18:27],
+            "D": cube[27:36],
+            "L": cube[36:45],
+            "B": cube[45:54],
+        }
+
+        fw = 5 if plain else 3 * self.CUBE_W + 2 * self.CUBE_GAP_X
+        pad = " " * (fw + self.CUBE_SEP)
+        sep = " " * self.CUBE_SEP
+
+        def label(name: str) -> str:
+            return name.center(fw)
+
+        print()  # noqa: T201
+        print(pad + label("Up"))  # noqa: T201
+        for line in self._cube_face_lines(faces["U"], plain):
+            print(pad + line)  # noqa: T201
+
+        print()  # noqa: T201
+        print(sep.join(label(n) for n in ("Left", "Front", "Right", "Back")))  # noqa: T201
+        rows = [self._cube_face_lines(faces[f], plain) for f in "LFRB"]
+        for parts in zip(*rows, strict=True):
+            print(sep.join(parts))  # noqa: T201
+
+        print()  # noqa: T201
+        print(pad + label("Down"))  # noqa: T201
+        for line in self._cube_face_lines(faces["D"], plain):
+            print(pad + line)  # noqa: T201
+
+        self.logger.debug("Displayed cube: %s", cube)
+
+    def cube_from_edges(self, perm: list[int], ori: list[int]) -> None:
+        """Display a cube with only edges tracked (centers/corners solved)."""
+        self.cube_from_cube_string(self.edges_to_facelet_string(perm, ori))
 
 
 # Example usage

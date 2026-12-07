@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import ClassVar, TypedDict
 
 import dlin
-from interface import CLIInterface
 from Letterscheme.letterscheme import LetterScheme, sort_face_precedence
+from Ui.interface import CLIInterface
 
 
 class CommFile(TypedDict):

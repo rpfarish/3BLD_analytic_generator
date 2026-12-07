@@ -12,10 +12,10 @@ from Commands import Commands
 from comms.comms import COMMS
 from Commutator.convert_list_to_comms import update_comm_list
 from Commutator.validate_comms import validate_comms
-from interface import CLIInterface, OutputMode
 from Letterscheme.letterscheme import LetterScheme
 from Settings.settings import Settings
 from Spreadsheets import ingest_spreadsheet
+from Ui.interface import CLIInterface, OutputMode
 
 readline = None
 
@@ -127,7 +127,6 @@ def load_settings(ui: CLIInterface) -> Settings:
         return settings
 
 
-#
 def import_spreadsheets(ui: CLIInterface, settings: Settings) -> None:
     """Convert and import spreadsheets to JSON format."""
     ui.debug("Starting spreadsheet import process")
@@ -270,8 +269,6 @@ def main():
     file_comms, file_comms_list = load_comm_files(ui, settings)
 
     # Track session state
-    last_args = ""
-    last_mode = ""
     start_time = time.time()
 
     ui.header("3BLD Analytic Generator")
@@ -284,15 +281,6 @@ def main():
     while True:
         try:
             mode, args = get_query()
-
-            # Handle repeat command
-            if mode in ("!r", "!"):
-                if not last_mode:
-                    ui.warning("No previous command to repeat")
-                    continue
-                mode = last_mode
-                args = last_args
-                ui.info(f"Repeating: {mode} {' '.join(args)}")
 
             ui.debug(f"Running command: {mode}, with args {args}")
 
@@ -310,19 +298,17 @@ def main():
                     commands.display_help()
 
                 case "reload":
-                    ui.info("reloading settings...")
                     settings.reload()
                     ui.success("settings reloaded successfully")
 
                 case "b" | "buff" | "buffer":
                     commands.drill_buffer(args, file_comms)
-                    last_mode = mode
-                    last_args = args
 
                 case "c" | "comm":
                     commands.comm(args, file_comms_list)
-                    last_mode = mode
-                    last_args = args
+
+                case "pg" | "pairgenerator":
+                    commands.pair_drill(args)
 
                 case "ls" | "letterscheme":
                     display_letter_scheme(settings.letter_scheme)

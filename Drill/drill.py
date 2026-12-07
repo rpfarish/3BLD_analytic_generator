@@ -1,5 +1,6 @@
 """Drill session manager for BLD training."""
 
+import functools
 import itertools
 import json
 import random
@@ -9,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 from typing import ClassVar
 
@@ -18,15 +19,20 @@ from comms.comms import COMMS
 from Commutator.comm_shift import comm_shift
 from Cube import Cube
 from Cube.memo import Memo
-from interface import CLIInterface
 from Letterscheme.letterscheme import LetterScheme, convert_letterpairs
 from Scramble import get_scramble
 from Settings.settings import Settings
+from Ui.interface import CLIInterface
 
 DEBUG = 0
 
-_DRILL_CACHE = Path(".cache/drill_save.json")
+_DRILL_CACHE = Path("cache/drill_save.json")
 _SCRAMS_DIR = Path("scrams")
+_PAIR_CACHE = Path("cache/pair_drill_save.json")
+
+_RESET = "\033[0m"
+_BOLD = "\033[1m"
+_WHITE = "\033[97m"
 
 
 def input_with_quit(message: str = "") -> str:
@@ -59,6 +65,14 @@ def piece_id(sticker: str) -> str:
     return "".join(sorted(sticker))
 
 
+def _piece_key(letter: str, adj: dict) -> frozenset[str]:
+    """All letters on the same physical piece as `letter` (corner: 3, edge: 2)."""
+    neighbours = adj[letter]
+    if isinstance(neighbours, str):
+        neighbours = (neighbours,)
+    return frozenset((letter, *neighbours))
+
+
 def _lowest_bit_index(mask: int) -> int:
     return (mask & -mask).bit_length() - 1
 
@@ -69,7 +83,7 @@ def _exact_matching(adj: dict[str, set[str]]) -> int:
     idx = {v: i for i, v in enumerate(verts)}
     nbr = [sum(1 << idx[w] for w in adj[v]) for v in verts]
 
-    @lru_cache(maxsize=None)
+    @functools.cache
     def f(mask: int) -> int:
         if mask == 0:
             return 0
@@ -129,7 +143,9 @@ def min_rounds(pairs: Iterable[str], exclude: Collection[str] = ()) -> int:
         total += 1
 
     if total == 0:
-        return 1 if pairs else 0  # only buffer-touching pairs: still needs a scramble
+        return (
+            1 if bool(pairs) else 0
+        )  # only buffer-touching pairs: still needs a scramble
 
     matching = _exact_matching(adj)
     return max(max(degree.values()), -(-total // matching))
@@ -146,7 +162,17 @@ class DrillConfig:
     number_of_scrambles: int = 0
 
 
+from .scramble_generator import (
+    buffer_cycle_memo,
+    generate_scramble,
+    select_disjoint_letter_pairs,
+)
+
+
 class Drill:
+    # TODO: change this
+    _MAX_EDGE_PAIRS = 3
+    _MAX_CORNER_PAIRS = 2
     _MAX_TRIES: ClassVar[int] = 3000
     _LARGE_SET: ClassVar[int] = 60
     _SMALL_SET: ClassVar[int] = 20
@@ -252,40 +278,6 @@ class Drill:
     # Memo generation
     # -------------------------------------------------------------------------
 
-    # def generate_drill_list(
-    #     self,
-    #     ltr_scheme: LetterScheme,
-    #     buffer: str,
-    #     target: str,
-    # ) -> set[str]:
-    #     all_targets = ltr_scheme.get_corners()
-    #     self.remove_piece(all_targets, buffer)
-    #     target_list = all_targets[:]
-    #     self.remove_piece(target_list, target)
-    #     return {target + i for i in target_list}
-
-    # def get_target_scramble(self, algs_to_drill: set[str]) -> tuple[str, str]:
-    #     scramble = get_scramble.get_scramble()
-    #     cube = Memo(scramble, ls=self.cube_memo.ls)
-    #     corner_memo = self.cube_memo.format_corner_memo(cube.memo_corners()).split(" ")
-    #     no_cycle_break_corner_memo: set[str] = set()
-    #
-    #     corner_buffers = cube.corner_memo_buffers
-    #     for pair in corner_memo:
-    #         if len(pair) in {4, 2}:
-    #             half = len(pair) // 2
-    #             a, b = pair[:half], pair[half:]
-    #         else:
-    #             a, b = pair, ""
-    #         if a in corner_buffers or b in corner_buffers:
-    #             break
-    #         no_cycle_break_corner_memo.add(pair)
-    #
-    #     alg_to_drill = algs_to_drill.intersection(no_cycle_break_corner_memo)
-    #     if alg_to_drill:
-    #         return scramble, alg_to_drill.pop()
-    #     return self.get_target_scramble(algs_to_drill)
-
     def get_no_cycle_break_memo_corners(
         self,
         scramble: str,
@@ -386,8 +378,15 @@ class Drill:
         edge_list = list(edges) if random_pairs else list(edges - exclude_from_memo)
         random.shuffle(edge_list)
 
+        if not edge_list:
+            return ("", "")
+
+        m = len(edge_list[-1])
+        first = slice(m // 2)
+        second = slice(m // 2, None)
+
         for pair in edge_list:
-            edge, edge2 = pair[: len(pair) // 2], pair[len(pair) // 2 :]
+            edge, edge2 = pair[first], pair[second]
             if edge == self.cube_memo.adj_edges[edge2]:
                 continue
             if set(memo).intersection(
@@ -617,47 +616,81 @@ class Drill:
     # Cycle-break scramble generation
     # -------------------------------------------------------------------------
 
-    def drill_edge_buffer_cycle_breaks(self, edge_buffer: str) -> str:
+    @cache
+    def get_edge_pairs(self, edge_buffer: str) -> list[str]:
         edges = self.cube_memo.remove_irrelevant_edge_buffers(
-            self.cube_memo.adj_edges,
+            self.cube_memo.adj_edges.copy(),
             edge_buffer,
         )
+
         all_edges = [
             i + j
             for i, j in itertools.permutations(edges, 2)
             if i != self.cube_memo.adj_edges[j]
         ]
-        all_edges += all_edges
-        random.shuffle(all_edges)
 
-        rand_edges = random.choices(all_edges, k=len(all_edges) // 2)
+        return all_edges
+
+    def drill_edge_buffer_cycle_breaks(
+        self,
+        edge_buffer: str,
+        max_depth=19,
+    ) -> str:
+
+        all_edges = self.get_edge_pairs(edge_buffer)
+
+        rand_edges = random.sample(
+            all_edges,
+            k=20,
+        )
+
         cube = Cube()
+
         for pair in rand_edges:
             a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
             cube.scramble_cube(comm_shift(COMMS, edge_buffer, a, b))
 
-        return cube.solve(max_depth=19)
+        result = cube.solve(max_depth=max_depth)
 
-    def drill_corner_buffer_cycle_breaks(self, corner_buffer: str) -> str:
+        return result
+
+    @functools.cache
+    def get_corner_pairs(self, corner_buffer: str) -> list[str]:
         corners = self.cube_memo.remove_irrelevant_corner_buffers(
             self.cube_memo.adj_corners.copy(),
             corner_buffer,
         )
+
         all_corners = [
             i + j
             for i, j in itertools.permutations(corners, 2)
             if i != self.cube_memo.adj_corners[j]
         ]
-        all_corners += all_corners
-        random.shuffle(all_corners)
 
-        rand_corners = random.choices(all_corners, k=len(all_corners) // 2)
+        return all_corners
+
+    def drill_corner_buffer_cycle_breaks(
+        self,
+        corner_buffer: str,
+        max_depth=19,
+    ) -> str:
+
+        all_corners = self.get_corner_pairs(corner_buffer)
+
+        rand_corners = random.sample(
+            all_corners,
+            k=12,
+        )
+
         cube = Cube()
+
         for pair in rand_corners:
             a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
             cube.scramble_cube(comm_shift(COMMS, corner_buffer, a, b))
 
-        return cube.solve(max_depth=19)
+        result = cube.solve(max_depth=max_depth)
+
+        return result
 
     # -------------------------------------------------------------------------
     # Buffer drills
@@ -665,10 +698,10 @@ class Drill:
 
     def drill_edge_buffer(  # noqa: PLR0912, PLR0915
         self,
-        file_comms: dict,
         edge_buffer: str,
         exclude_from_memo: set[str] | None = None,
         config: DrillConfig | None = None,
+        file_comms: dict | None = None,
     ) -> dict:
         cfg = config or DrillConfig()
         scrams: dict = {}
@@ -679,7 +712,7 @@ class Drill:
         exclude_from_memo = set() if exclude_from_memo is None else exclude_from_memo
 
         edges = self.cube_memo.remove_irrelevant_edge_buffers(
-            self.cube_memo.adj_edges,
+            self.cube_memo.adj_edges.copy(),
             edge_buffer,
         )
         all_edges = {
@@ -699,8 +732,6 @@ class Drill:
             + 1
         )
 
-        # Only persist progress for a real (non-random, non-export) drill so that
-        # saved progress is never clobbered by random or export runs.
         persist = not cfg.random_pairs and not cfg.return_list
 
         while len(exclude_from_memo) < total_cases or cfg.random_pairs:
@@ -713,7 +744,7 @@ class Drill:
 
             if not cfg.return_list:
                 label = (
-                    scramble if cfg.random_pairs else f'{num}/{max_count}: "{scramble}"'
+                    scramble if cfg.random_pairs else f"{num}/{max_count}: {scramble}"
                 )
                 self.ui.result("Scramble", label)
 
@@ -723,26 +754,21 @@ class Drill:
                 if input_with_quit() == "return":
                     return scrams
 
-                if cfg.translate_memo:
-                    translated = ", ".join(
-                        list(
-                            convert_letterpairs(
-                                memo.split(),
-                                direction="loc_to_letter",
-                                letter_scheme=self.letter_scheme,
-                                piece_type="edges",
-                                return_type="list",
-                            )
+                translated = " ".join(
+                    list(
+                        convert_letterpairs(
+                            memo.split(),
+                            direction="loc_to_letter",
+                            letter_scheme=self.letter_scheme,
+                            piece_type="edges",
                         )
                     )
-                    self.ui.result("Memo", translated)
-                else:
-                    self.ui.info(memo)
-
+                )
+                self.ui.result("Memo", translated)
                 self.ui.blank_line()
 
             comms: list = []
-            for pair, _pair_letters in zip(
+            for pair, pair_letters in zip(
                 memo.split(),
                 list(
                     convert_letterpairs(
@@ -759,6 +785,8 @@ class Drill:
                 a, b = pair[:2], pair[2:]
                 comm = comm_shift(file_comms, edge_buffer, a, b)
                 comms.append(comm)
+                if not cfg.return_list:
+                    self.ui.result(pair_letters, comm if comm else "Not listed")
 
             scrams[num] = [scramble, memo, comms]
             num += 1
@@ -1297,24 +1325,24 @@ class Drill:
         buffer: str,
         buffer_order: list[str] | None = None,
     ) -> None:
-        """Syntax: cbuff <corner buffer>
-        Desc: scrambles with twists and cycle breaks for all corner buffers
-        """
         allow_other_floats = False
 
         while True:
             drill = Drill(ui=self.ui, buffer_order=buffer_order)
-            scram = drill.drill_corner_buffer_cycle_breaks(buffer)
+
+            scram = drill.drill_corner_buffer_cycle_breaks(buffer, max_depth=24)
+
             cube = Cube(
                 scram,
                 can_parity_swap=False,
                 parity_swap_edges=self.settings.parity_swap_edges,
             )
 
-            if buffer in cube.solved_corners or len(cube.twisted_corners) > 3:  # noqa: PLR2004
+            if buffer in cube.solved_corners or len(cube.twisted_corners) > 3:
                 continue
 
             cube_trace = cube.get_dlin_trace()
+
             for corner in cube_trace["corner"]:
                 if (
                     corner["type"] == "cycle"
@@ -1364,50 +1392,73 @@ class Drill:
 
     MemoFn = Callable[[str, LetterScheme | None, str | None], list[str]]
 
-    def _find_drill_scramble(
-        self,
-        remaining_algs: set[str],
-        letter_scheme: LetterScheme | None,
-        buffer: str | None,
-        get_memo_fn: MemoFn,
-    ) -> tuple[str, list[str], set[str]]:
-        """Generate scrambles until one contains enough of the remaining algs.
+    @staticmethod
+    def _drillable(algs, letter_to_loc, buffer_slot):
+        ok = set()
+        for alg in algs:
+            if len(alg) != 2:
+                continue
+            a, b = alg
+            if a not in letter_to_loc or b not in letter_to_loc:
+                continue
+            sa, sb = letter_to_loc[a][0], letter_to_loc[b][0]
+            if sa != sb and buffer_slot not in (sa, sb):
+                ok.add(alg)
+        return ok
 
-        Caller must ensure remaining_algs is non-empty. Never returns None.
-        """
-        if not remaining_algs:
-            raise ValueError("_find_drill_scramble called with nothing to drill")
+    @staticmethod
+    def _memo_pairs(memo):
+        return [memo[i : i + 2] for i in range(0, len(memo) - 1, 2)]
 
-        tries = 0
-        start = time.perf_counter()
-
-        # Cap the target by what is physically possible: pairs sharing a piece
-        # can't be in the same scramble, so the max matching is a hard ceiling.
-        ceiling = max_disjoint_pairs(remaining_algs, exclude=[buffer] if buffer else ())
-        cycle_count = min(
-            self._compute_cycle_count(len(remaining_algs)), max(ceiling, 1)
+    def _find_drill_scramble_both(self, remaining_corners, remaining_edges, scheme):
+        edge_target = (
+            min(self._compute_cycle_count(len(remaining_edges)), self._MAX_EDGE_PAIRS)
+            if remaining_edges
+            else 0
+        )
+        corner_target = (
+            min(
+                self._compute_cycle_count(len(remaining_corners)),
+                self._MAX_CORNER_PAIRS,
+            )
+            if remaining_corners
+            else 0
         )
 
+        edge_pool = [(a[0], a[1]) for a in remaining_edges]
+        corner_pool = [(a[0], a[1]) for a in remaining_corners]
+
         while True:
-            scramble = get_scramble.get_scramble_bld()
-            memo = get_memo_fn(scramble, letter_scheme, buffer)
-            cycles_to_drill = remaining_algs.intersection(memo)
+            e_pairs, _ = select_disjoint_letter_pairs(
+                edge_pool,
+                scheme["edge_letter_to_loc"],
+                scheme["edge_buffer"],
+                edge_target,
+            )
+            c_pairs, _ = select_disjoint_letter_pairs(
+                corner_pool,
+                scheme["corner_letter_to_loc"],
+                scheme["corner_buffer"],
+                corner_target,
+            )
+            try:
+                facelets, *_, algorithm = generate_scramble(
+                    e_pairs, c_pairs, scheme=scheme, verbose=False
+                )
+                break
+            except RuntimeError:
+                if edge_target > 1:
+                    edge_target -= 1
+                elif corner_target > 1:
+                    corner_target -= 1
+                else:
+                    raise
 
-            if tries == self._MAX_TRIES or (
-                (time.perf_counter() - start) > 2
-                and cycle_count > self._CYCLE_COUNT_MEDIUM
-            ):
-                cycle_count -= 1
-                tries = 0
-
-            if len(cycles_to_drill) < cycle_count and tries < self._MAX_TRIES:
-                tries += 1
-                continue
-
-            if not cycles_to_drill:
-                continue
-
-            return scramble, memo, cycles_to_drill
+        edge_memo = self._memo_pairs(buffer_cycle_memo(facelets, "edge", scheme))
+        corner_memo = self._memo_pairs(buffer_cycle_memo(facelets, "corner", scheme))
+        edges_to_drill = remaining_edges.intersection(edge_memo)
+        corners_to_drill = remaining_corners.intersection(corner_memo)
+        return algorithm, corner_memo, edge_memo, corners_to_drill, edges_to_drill
 
     def _format_algs_used(
         self,
@@ -1442,17 +1493,9 @@ class Drill:
         letter_scheme: LetterScheme | None,
         corner_buffer: str | None,
         edge_buffer: str | None,
+        scheme: dict,
         use_pseudoswap: bool = True,
     ) -> None:
-        """Shared loop body for combined corner + edge sticker drills."""
-        get_corner_memo_fn = self.get_no_cycle_break_memo_corners
-        get_edge_memo_fn = (
-            self.get_no_cycle_break_memo_edges
-            if use_pseudoswap
-            else self.get_no_cycle_break_memo_edges_weakswap
-        )
-
-        print("GETTING EDGE MEMO FN:", get_edge_memo_fn)
         self.ui.info("Running...")
 
         all_corner_algs = corner_algs_to_drill.copy()
@@ -1468,50 +1511,22 @@ class Drill:
         while remaining_corners or remaining_edges:
             round_start = time.perf_counter()
 
-            # Corner and edge scrambles are combined, so rounds = max, not sum.
             rounds_left = max(
                 min_rounds(remaining_corners, [corner_buffer] if corner_buffer else ()),
                 min_rounds(remaining_edges, [edge_buffer] if edge_buffer else ()),
             )
-            total = number + rounds_left  # `number` = scrambles already shown
+            total = number + rounds_left
 
-            # Corner generation loop (skipped once all corner algs are drilled)
-            corner_scramble: str | None = None
-            corner_memo: list[str] = []
-            corners_to_drill: set[str] = set()
-            if remaining_corners or remaining_edges:
-                corner_scramble, corner_memo, corners_to_drill = (
-                    self._find_drill_scramble(
-                        remaining_corners if remaining_corners else all_corner_algs,
-                        letter_scheme,
-                        corner_buffer,
-                        get_corner_memo_fn,
-                    )
+            scramble, corner_memo, edge_memo, corners_to_drill, edges_to_drill = (
+                self._find_drill_scramble_both(
+                    remaining_corners, remaining_edges, scheme
                 )
-
-            # Edge generation loop (skipped once all edge algs are drilled)
-            edge_scramble: str | None = None
-            edge_memo: list[str] = []
-            edges_to_drill: set[str] = set()
-            if remaining_corners or remaining_edges:
-                edge_scramble, edge_memo, edges_to_drill = self._find_drill_scramble(
-                    remaining_edges if remaining_edges else all_edge_algs,
-                    letter_scheme,
-                    edge_buffer,
-                    get_edge_memo_fn,
-                )
-
-            # The while condition guarantees at least one type is non-empty.
-            if corner_scramble is not None and edge_scramble is not None:
-                scramble = generate_combined_scramble(corner_scramble, edge_scramble)
-            elif corner_scramble is not None:
-                scramble = corner_scramble
-            else:
-                assert edge_scramble is not None
-                scramble = edge_scramble
+            )
 
             memo_times.append(time.perf_counter() - round_start)
             number += 1
+
+            # ... everything from `head = f"{number}/{total}: "` down is unchanged
 
             head = f"{number}/{total}: "
             self.ui.result(
@@ -1523,6 +1538,13 @@ class Drill:
 
             if input_with_quit("Press q to exit:\n") == "return":
                 return
+
+            print(
+                "MEMO: EDGES",
+                edge_memo,
+                "CORNERS",
+                corner_memo,
+            )
 
             if edges_to_drill:
                 self.ui.result(
@@ -1561,6 +1583,177 @@ class Drill:
                 f"Max: {max(memo_times):.3f}s",
             )
 
+    # -------------------------------------------------------------------------
+    # Letter-pair drills
+    # -------------------------------------------------------------------------
+
+    def _pair_pool(self, piece_type: str, buffer: str) -> dict[str, frozenset[str]]:
+        """Letters usable in pairs, mapped to the physical piece each sits on.
+
+        Pulled from the active letter scheme, so custom schemes just work.
+        Every letter on the buffer piece is excluded entirely.
+        """
+        ls = self.letter_scheme
+        memo = Memo(ls=ls)
+
+        if piece_type == "corners":
+            letters, adj = list(ls.get_corners()), memo.adj_corners
+        elif piece_type == "edges":
+            letters, adj = list(ls.get_edges()), memo.adj_edges
+        else:
+            msg = 'piece_type must be "corners" or "edges"'
+            raise ValueError(msg)
+
+        buffer_piece = _piece_key(ls[buffer], adj)
+        piece_of = {ltr: _piece_key(ltr, adj) for ltr in letters}
+        return {ltr: piece for ltr, piece in piece_of.items() if piece != buffer_piece}
+
+    @staticmethod
+    def _valid_pairs(piece_of: dict[str, frozenset[str]]) -> list[str]:
+        """Every ordered pair of letters on two different pieces (no AA, no BN)."""
+        return [
+            a + b
+            for a, piece_a in piece_of.items()
+            for b, piece_b in piece_of.items()
+            if piece_a != piece_b
+        ]
+
+    @staticmethod
+    def _new_pair_session(pairs: list[str], total_drilled: int = 0) -> dict:
+        """Fresh shuffled deck. `done` resets per cycle, `total_drilled` does not."""
+        deck = pairs.copy()
+        random.shuffle(deck)
+        return {
+            "queue": deck[1:],
+            "current": deck[0],
+            "done": [],
+            "total_drilled": total_drilled,
+        }
+
+    @staticmethod
+    def _pair_state_matches(state: object, valid: set[str]) -> bool:
+        """A saved session is only reusable if it covers exactly today's deck."""
+        try:
+            seen = {*state["queue"], *state["done"], state["current"]}  # type: ignore[index]
+            state["total_drilled"]  # type: ignore[index]
+        except KeyError, TypeError:
+            return False
+        return seen == valid
+
+    @staticmethod
+    def _read_pair_cache() -> dict:
+        try:
+            return json.loads(_PAIR_CACHE.read_text(encoding="utf-8"))
+        except OSError, json.JSONDecodeError:
+            return {}
+
+    def _write_pair_state(self, key: str, state: dict) -> None:
+        data = self._read_pair_cache()
+        data[key] = state
+        _PAIR_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        _PAIR_CACHE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def drill_letter_pairs(  # noqa: PLR0912
+        self,
+        piece_type: str,
+        buffer: str | None = None,
+    ) -> None:
+        """Drill every valid letter pair exactly once per shuffled cycle.
+
+        Builds the full deck of ordered pairs (no doubles, no two letters on
+        the same piece, nothing on the buffer piece), shuffles it, and walks
+        through it so pairs never cluster or repeat within a cycle. Progress is
+        saved per piece type and buffer, so it survives restarts.
+
+        Controls: Enter = done, s = stats, q = quit (progress saved).
+        """
+        if buffer is None:
+            key_name = "corner_buffer" if piece_type == "corners" else "edge_buffer"
+            buffer = self.settings.buffers[key_name]
+
+        try:
+            piece_of = self._pair_pool(piece_type, buffer)
+        except KeyError:
+            self.ui.warning(f"Buffer {buffer} is not in the current letter scheme")
+            return
+
+        pairs = self._valid_pairs(piece_of)
+        if not pairs:
+            self.ui.warning("No valid pairs to drill")
+            return
+
+        valid = set(pairs)
+        cycle_size = len(pairs)
+        cache_key = f"{piece_type}:{buffer}"
+        saved = self._read_pair_cache().get(cache_key)
+
+        state: dict | None = None
+        if saved is not None and not self._pair_state_matches(saved, valid):
+            self.ui.info(
+                "Saved session doesn't match this letter scheme, starting fresh"
+            )
+        elif saved is not None:
+            self.ui.info(
+                f"Previous session found: {len(saved['done'])} pair(s) done this "
+                f"cycle ({saved['total_drilled']} total)."
+            )
+            if saved["done"]:
+                self.ui.info(f"Done so far: {' '.join(saved['done'])}")
+            choice = input_with_quit("[R]esume or [N]ew session? [R/n]: ")
+            if choice == "return":
+                return
+            if choice.strip().lower().startswith("n"):
+                state = self._new_pair_session(pairs, saved["total_drilled"])
+            else:
+                state = saved
+
+        if state is None:
+            state = self._new_pair_session(pairs)
+        self._write_pair_state(cache_key, state)
+
+        self.ui.info(
+            f"Drilling {cycle_size} {piece_type} pairs (buffer {buffer}). "
+            "Enter: next, s: stats, q: quit"
+        )
+        current = state["current"]
+        print(f"{_BOLD}{_WHITE}{current}{_RESET}")  # noqa: T201
+
+        while True:
+            try:
+                cmd = input().strip().lower()
+            except EOFError, KeyboardInterrupt:
+                self._write_pair_state(cache_key, state)
+                self.ui.info("\nProgress saved. Bye!")
+                return
+
+            if cmd == "q":
+                self._write_pair_state(cache_key, state)
+                self.ui.info("Progress saved. Bye!")
+                return
+
+            if cmd == "s":
+                self.ui.info(
+                    f"This cycle: {len(state['done'])}/{cycle_size}   "
+                    f"Total drilled: {state['total_drilled']}"
+                )
+                continue
+
+            state["done"].append(current)
+            state["total_drilled"] += 1
+
+            if state["queue"]:
+                current = state["queue"].pop(0)
+            else:
+                self.ui.info("Cycle complete! Reshuffling a fresh deck...")
+                fresh = self._new_pair_session(pairs, state["total_drilled"])
+                state["queue"] = fresh["queue"]
+                state["done"] = []
+                current = fresh["current"]
+
+            state["current"] = current
+            self._write_pair_state(cache_key, state)
+            print(f"{_BOLD}{_WHITE}{current}{_RESET}")  # noqa: T201
+
     # TODO: put this somewhere better
 
 
@@ -1577,3 +1770,44 @@ if __name__ == "__main__":
     generate_combined_scramble("R'", "U2")
     generate_combined_scramble("R2", "U'")
     generate_combined_scramble("R'", "U'")
+
+
+from contextlib import contextmanager
+from time import perf_counter
+
+
+class Profiler:
+    def __init__(self):
+        self.times = defaultdict(float)
+        self.calls = defaultdict(int)
+
+    @contextmanager
+    def measure(self, name):
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            self.times[name] += perf_counter() - start
+            self.calls[name] += 1
+
+    def print(self):
+        total = sum(self.times.values())
+
+        print(f"\n{'Operation':<35} {'Calls':>10} {'Total':>12} {'Avg':>12}")
+        print("-" * 72)
+
+        for name, elapsed in sorted(
+            self.times.items(),
+            key=lambda x: x[1],
+            reverse=True,
+        ):
+            calls = self.calls[name]
+            print(
+                f"{name:<35} "
+                f"{calls:>10,} "
+                f"{elapsed:>10.4f}s "
+                f"{elapsed / calls * 1000:>10.4f}ms"
+            )
+
+        print("-" * 72)
+        print(f"{'Total measured time':<35} {total:>10.4f}s")

@@ -10,7 +10,7 @@ import kociemba
 import numpy as np
 from comms.comms import COMMS
 from Commutator.comm_shift import comm_shift
-from interface import CLIInterface, OutputMode
+from Ui.interface import CLIInterface, OutputMode
 from Letterscheme.letterscheme import LetterScheme
 from Settings.settings import Buffers, Settings
 from dlin.piece import Piece
@@ -1345,9 +1345,7 @@ class Cube:
         # self.display_cube()
 
     def is_solved(self):
-        if self == Cube():
-            return True
-        return False
+        return self == Cube()
 
     def scramble_edges_from_memo(self, memo, edge_buffer=None):
         edge_buffer = self.default_edge_buffer if edge_buffer is None else edge_buffer
