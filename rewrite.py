@@ -1,5 +1,4 @@
 import random
-import sys
 from collections import defaultdict
 from enum import IntEnum
 from math import exp
@@ -150,7 +149,6 @@ for pair in cycles:
     cycles_flat.extend((a, b))
 
 
-print(edge_ori, edge_perm)
 remaining_edge_slots = set(EDGE_SLOTS)
 remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
 
@@ -161,13 +159,13 @@ is_odd = first_cycle_len % 2
 first_cycle_len -= first_cycle_len % 2
 
 placeholders = [None] * ((first_cycle_len - len(cycles_flat)) // 2)
-print(first_cycle_len)
-print(cycles_flat)
-print(placeholders)
+# print(first_cycle_len)
+# print(cycles_flat)
+# print(placeholders)
 
 combined_cycles: list[str | None] = cycles + placeholders
 random.shuffle(combined_cycles)
-print("combined_cycles", combined_cycles)
+# print("combined_cycles", combined_cycles)
 
 combined_cycles_flat = []
 m = len(cycles[-1])
@@ -179,20 +177,19 @@ for pair in combined_cycles:
     else:
         a, b = pair[first], pair[second]
 
-    print("A", a, "B", b)
     combined_cycles_flat.extend((a, b))
 
 if is_odd:
     combined_cycles_flat.append(None)
 combined_cycles_flat.append(cur_loc)
-print("combined_cycles_flat", combined_cycles_flat)
+# print("combined_cycles_flat", combined_cycles_flat)
 
 
 for p in cycles_flat:
     remaining_edge_slots.discard(rotate_to_buffer(p, buff))
 
 original_rem_edge_slots = remaining_edge_slots.copy()
-print("before loop", remaining_edge_slots)
+# print("before loop", remaining_edge_slots)
 
 for sticker in combined_cycles_flat:
     if sticker is None:
@@ -200,7 +197,7 @@ for sticker in combined_cycles_flat:
         remaining_edge_slots.discard(sticker)
         inv = random.choice((-1, 1))
         sticker: str = sticker[::inv]
-        print("sticker", type(sticker), sticker)
+        # print("sticker", type(sticker), sticker)
 
     i = CubeNamedState[cur_loc].value
     j = CubeNamedState[sticker].value
@@ -216,8 +213,8 @@ i = CubeNamedState[cur_loc].value
 if random.random() < 0.5:
     edge_ori[i] = 1 - edge_ori[i]
 
-print(edge_ori, edge_perm)
-print("remaining slots:", remaining_edge_slots)
+# print(edge_ori, edge_perm)
+# print("remaining slots:", remaining_edge_slots)
 
 
 def random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
@@ -245,13 +242,15 @@ def random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
 
 # NOTE: we first decide "main" cycle then randomly pick the rest
 # This won't work for when we start doing it for floating tho
-# We will need to start using the buffer order to keep prebuffers normalize
+# We will need to start using the buffer order to keep prebuffers normalized
+
+buffer_order = settings.buffer_order
+print(buffer_order)
 
 
 def check_valid_perm(state):
     state = list(state)
     res = 0
-    print(state)
     c = 0
     while c < len(state):
         cur = state[c]
@@ -278,39 +277,32 @@ for loc, (sticker, ori) in p.items():
     edge_perm[i] = j
 
 
-print("edge perm", edge_perm)
+# print("edge perm", edge_perm)
 if not check_valid_perm(edge_perm):
     z = p.copy()
 
-    print("changing perm parity")
-    print(original_rem_edge_slots)
+    # print("changing perm parity")
+    # print(original_rem_edge_slots)
     a, _ = z.popitem()
     b, _ = z.popitem()
-    print("got ab", a, b)
+    # print("got ab", a, b)
     i = CubeNamedState[a].value
     j = CubeNamedState[b].value
-    print("got ij", i, j)
+    # print("got ij", i, j)
     edge_perm[i], edge_perm[j] = edge_perm[j], edge_perm[i]
 
-print("edge perm", edge_perm)
+# print("edge perm", edge_perm)
 if not check_valid_perm(edge_perm):
     raise ValueError("Edge perm is not valid")
 
 facelets = make_cubestring(edge_ori, edge_perm)
 max_depth = 24
 scram = kociemba.solve(SOLVED_FACELETS, facelets, max_depth=max_depth)
-print(scram)
 
-
-print()
-
-
-print("SCRAM 2:")
 
 facelets = make_cubestring(edge_ori, edge_perm)
 max_depth = 24
 scram = kociemba.solve(SOLVED_FACELETS, facelets, max_depth=max_depth)
-print("is odd", is_odd)
 print(scram)
 
 
@@ -322,9 +314,9 @@ t = trace(scram)
 # c = combined_cycles_flat.copy()
 # c.pop()
 # q = t["edge"][0]["targets"]
-q = t["edge"][0]
-print(q)
-print(sys.exit(q["orientation"]))
+# q = t["edge"][0]
+# print(q)
+# print(sys.exit(q["orientation"]))
 # idxs = [i for i, haha in enumerate(c) if haha is None]
 # idxs.reverse()
 # for i in idxs:
