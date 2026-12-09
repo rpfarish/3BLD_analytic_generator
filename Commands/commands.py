@@ -70,9 +70,9 @@ def generate_edge_drill_list(
 
 
 def select_cycles(
-    categorize_cycles: dict[tuple[str, str], list[tuple[str]]],
+    categorize_cycles: dict[tuple[str, str], list[tuple[str, str]]],
     max_cycle_len: int = 3,
-) -> list[tuple[str]]:
+) -> list[tuple[str, str]]:
     keys = list(categorize_cycles.keys())
     shuffle(keys)  # randomness lives here
 

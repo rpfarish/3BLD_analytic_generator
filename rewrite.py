@@ -30,7 +30,7 @@ class CubeNamedStateEdges(IntEnum):
     BR = RB = 11
 
 
-def should_not_be_ori(dest: bool, sticker: bool) -> int:
+def should_not_be_ori_edge(dest: bool, sticker: bool) -> int:
     return int(dest != sticker)
 
 
@@ -61,10 +61,7 @@ def sample_first_cycle_length(
     return rng.choices(lengths, weights)[0]
 
 
-import random
-
-
-def get_random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
+def get_random_edge_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
     pieces = list(pieces)
     n = len(pieces)
 
@@ -100,9 +97,11 @@ def gen_rand_pairs(avail_pieces):
     return list(algs)
 
 
-def get_categorized_cycles(algs):
-    categorized_cycles = defaultdict(list)
-    buff = settings.dlin_buffers["edge"]
+def get_categorized_cycles(
+    algs: list[tuple[str, str]], piece_type="edge"
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    categorized_cycles: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    buff = settings.dlin_buffers[piece_type]
     buffer_weight = {buf: i for i, buf in enumerate(buff)}
 
     for a, b in algs:
@@ -168,7 +167,9 @@ def get_target_edge_state(
         j = CubeNamedStateEdges[sticker].value
 
         # Get ori for edge after it gets placed (0 is oriented)
-        edge_ori[i] = should_not_be_ori(is_edge_ori(cur_edge_loc), is_edge_ori(sticker))
+        edge_ori[i] = should_not_be_ori_edge(
+            is_edge_ori(cur_edge_loc), is_edge_ori(sticker)
+        )
         edge_perm[i] = j
         last_edge_loc = cur_edge_loc
 
@@ -186,7 +187,7 @@ def get_target_edge_state(
     print(edge_buffer_order)
 
     # TODO: make perm not just even
-    edge_layout = get_random_layout(
+    edge_layout = get_random_edge_layout(
         remaining_edge_slots, sum(edge_ori) % 2, is_edge_len_odd, 2
     )
 
@@ -204,18 +205,18 @@ def get_scramble_with_target_states(
     target_edge_buffer="UF", required_edge_pair_count=3
 ):
 
-    # TODO: switch this to be settings buffer or like from input for floating
-
+    # get cycles
     edge_buffer_order = settings.dlin_buffers["edge"]
     avail_edge_pieces = edge_buffer_order[
         edge_buffer_order.index(target_edge_buffer) + 1 :
     ]
 
-    # generate rancom pairs
+    # generate random pairs
     edge_algs = gen_rand_pairs(avail_edge_pieces)
     categorized_cycles = get_categorized_cycles(edge_algs)
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
     print(edge_cycles)
+    # -------------
 
     edge_ori, edge_perm = get_target_edge_state(
         target_edge_buffer, edge_cycles, required_edge_pair_count
