@@ -158,14 +158,13 @@ def get_target_edge_state(
         edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
     ) - {rotate_to_buffer(p, edge_buffer_order) for p in edge_cycles_flat}
 
-    print("REMAINING EDGE SLOTS", remaining_edge_slots)
     # make cycle len even
     # TODO: Fix this 10 back to 11 after adding parity
     first_edge_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
     is_edge_len_odd = first_edge_cycle_len % 2
     first_edge_cycle_len -= first_edge_cycle_len % 2
 
-    edge_placeholders = [None] * ((first_edge_cycle_len - len(edge_cycles_flat)) // 2)
+    edge_placeholders = [None] * ((first_edge_cycle_len - len(edge_cycles) * 2) // 2)
 
     combined_edge_cycles: list[tuple[str] | None] = edge_cycles + edge_placeholders
     random.shuffle(combined_edge_cycles)
@@ -182,7 +181,6 @@ def get_target_edge_state(
     last_edge_loc = cur_edge_loc
     print("combined_edge_cycles_flat", combined_edge_cycles_flat)
     for sticker in combined_edge_cycles_flat:
-        print("REMAINING EDGE SLOTS", remaining_edge_slots)
         if sticker is None:
             sticker = random.choice(tuple(remaining_edge_slots))
             remaining_edge_slots.discard(sticker)
