@@ -3,9 +3,9 @@ from collections import defaultdict
 from enum import IntEnum
 from math import exp
 
-import kociemba
 from Commands.commands import select_cycles
 from dlin.tracer import rotate_to_buffer
+from rewrite_cubestring import solve_state
 from Settings.settings import Settings
 from Ui.interface import CLIInterface
 
@@ -26,42 +26,6 @@ class CubeNamedStateEdges(IntEnum):
     FL = LF = 9
     BL = LB = 10
     BR = RB = 11
-
-
-KOCIEMBA_ORDER = "URFDLB"
-
-
-EDGE_SLOTS = ["UB", "UR", "UF", "UL", "DF", "DR", "DB", "DL", "FR", "FL", "BL", "BR"]
-EDGE_INDICES = {i: edge for i, edge in enumerate(EDGE_SLOTS)}
-EDGE_FACELETS = {
-    "UR": (5, 10),
-    "UF": (7, 19),
-    "UL": (3, 37),
-    "UB": (1, 46),
-    "DR": (32, 16),
-    "DF": (28, 25),
-    "DL": (30, 43),
-    "DB": (34, 52),
-    "FR": (23, 12),
-    "FL": (21, 41),
-    "BL": (50, 39),
-    "BR": (48, 14),
-}
-EDGE_COLORS = {name: tuple(name) for name in EDGE_SLOTS}
-
-SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
-
-
-def make_cubestring(edge_ori, edge_perm) -> str:
-    state = list(SOLVED_FACELETS)
-
-    for i, target in enumerate(EDGE_SLOTS):
-        c1, c2 = EDGE_COLORS[EDGE_INDICES[edge_perm[i]]]
-        a, b = EDGE_FACELETS[target]
-
-        state[a], state[b] = (c2, c1) if edge_ori[i] else (c1, c2)
-
-    return "".join(state)
 
 
 def should_not_be_ori(dest: bool, sticker: bool) -> int:
@@ -145,49 +109,45 @@ def gen_rand_pairs(avail_pieces):
     for _ in range(1000):
         a, b = random.choice(avail_pieces), random.choice(avail_pieces)
         if a != b:
-            algs.add(maybe_reverse(a) + maybe_reverse(b))
+            algs.add((maybe_reverse(a), maybe_reverse(b)))
 
     return list(algs)
+
+
+def get_categorized_cycles(algs):
+    categorized_cycles = defaultdict(list)
+    buffer_weight = {buf: i for i, buf in enumerate(settings.dlin_buffers["edge"])}
+
+    buff = settings.dlin_buffers["edge"]
+
+    for a, b in algs:
+        ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
+        x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
+        categorized_cycles[(x, y)].append((a, b))
+
+    return categorized_cycles
 
 
 # TODO: switch this to be settings buffer or like from input for floating
 cur_loc = "UF"
 required_pair_count = 3
-
-buffer_order = settings.dlin_buffers["edge"]
-
-avail_pieces = buffer_order[buffer_order.index(cur_loc) + 1 :]
-
-algs = gen_rand_pairs(avail_pieces)
-
-categorize_cycles = defaultdict(list)
-buffer_weight = {buf: i for i, buf in enumerate(settings.dlin_buffers["edge"])}
-
-buff = settings.dlin_buffers["edge"]
-
-
-for pair in algs:
-    a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
-    ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
-    x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
-    categorize_cycles[(x, y)].append(a + b)
-
-cycles = select_cycles(categorize_cycles, required_pair_count)
-print(cycles)
-
-
 edge_ori = [0] * 12
 edge_perm = list(range(12))
 
+buffer_order = settings.dlin_buffers["edge"]
+avail_pieces = buffer_order[buffer_order.index(cur_loc) + 1 :]
 
-cycles_flat = []
-for pair in cycles:
-    a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
-    cycles_flat.extend((a, b))
+algs = gen_rand_pairs(avail_pieces)
+categorized_cycles = get_categorized_cycles(algs)
+cycles = select_cycles(categorized_cycles, required_pair_count)
+print(cycles)
 
 
-remaining_edge_slots = set(EDGE_SLOTS)
-remaining_edge_slots.discard(rotate_to_buffer(cur_loc, buff))
+cycles_flat = [*pair for pair in cycles]
+
+
+remaining_edge_slots = set(avail_pieces)
+remaining_edge_slots.discard(cur_loc)
 
 # make cycle len even
 # TODO: Fix this 10 back to 11 after adding parity
@@ -200,15 +160,7 @@ placeholders = [None] * ((first_cycle_len - len(cycles_flat)) // 2)
 combined_cycles: list[str | None] = cycles + placeholders
 random.shuffle(combined_cycles)
 
-combined_cycles_flat = []
-
-for pair in combined_cycles:
-    if pair is None:
-        a, b = None, None
-    else:
-        a, b = pair[: len(pair) // 2], pair[len(pair) // 2 :]
-
-    combined_cycles_flat.extend((a, b))
+combined_cycles_flat = [*(pair or (None, None)) for pair in combined_cycles]
 
 if is_odd:
     combined_cycles_flat.append(None)
@@ -216,10 +168,11 @@ combined_cycles_flat.append(cur_loc)
 
 
 for p in cycles_flat:
-    remaining_edge_slots.discard(rotate_to_buffer(p, buff))
+    remaining_edge_slots.discard(rotate_to_buffer(p, buffer_order))
 
 original_rem_edge_slots = remaining_edge_slots.copy()
 
+last_loc = cur_loc
 for sticker in combined_cycles_flat:
     if sticker is None:
         sticker = random.choice(tuple(remaining_edge_slots))
@@ -233,12 +186,14 @@ for sticker in combined_cycles_flat:
     # Get ori for edge after it gets placed (0 is oriented)
     edge_ori[i] = should_not_be_ori(is_edge_ori(cur_loc), is_edge_ori(sticker))
     edge_perm[i] = j
+    last_loc = cur_loc
 
     cur_loc = sticker
 
 
-i = CubeNamedStateEdges[cur_loc].value
+i = CubeNamedStateEdges[last_loc].value
 if random.random() < 0.5:
+    print("FLIPPED CUR LOC")
     edge_ori[i] = 1 - edge_ori[i]
 
 
@@ -276,7 +231,5 @@ if not check_valid_perm(edge_perm):
 if not check_valid_perm(edge_perm):
     raise ValueError("Edge perm is not valid")
 
-facelets = make_cubestring(edge_ori, edge_perm)
-max_depth = 24
-scram = kociemba.solve(SOLVED_FACELETS, facelets, max_depth=max_depth)
+scram = solve_state(edge_ori, edge_perm)
 print(scram)
