@@ -2,8 +2,8 @@ import random
 from collections import defaultdict
 from enum import IntEnum
 from math import exp
+from typing import Literal, NamedTuple
 
-from Commands.commands import select_cycles
 from dlin.tracer import rotate_to_buffer
 from rewrite_cubestring import solve_state
 from Settings.settings import Settings
@@ -13,6 +13,14 @@ ui = CLIInterface()
 settings = Settings(ui)
 combined_edge_cycles_flat = []
 edge_cycles_flat = []
+
+
+type PieceType = Literal["edge", "corner"]
+
+
+class Pair(NamedTuple):
+    first: str
+    second: str
 
 
 class CubeNamedStateEdges(IntEnum):
@@ -28,6 +36,26 @@ class CubeNamedStateEdges(IntEnum):
     FL = LF = 9
     BL = LB = 10
     BR = RB = 11
+
+
+def select_cycles(
+    categorize_cycles: dict[Pair, list[Pair]],
+    max_cycle_len: int = 3,
+) -> list[Pair]:
+    keys = list(categorize_cycles.keys())
+    random.shuffle(keys)
+
+    used = set()
+    cycles = []
+    for a, b in keys:
+        if len(cycles) >= max_cycle_len:
+            break
+        if a not in used and b not in used:
+            cycles.append(random.choice(categorize_cycles[Pair(a, b)]))
+            used.add(a)
+            used.add(b)
+
+    return cycles
 
 
 def should_not_be_ori_edge(dest: bool, sticker: bool) -> int:
@@ -98,16 +126,16 @@ def gen_rand_pairs(avail_pieces):
 
 
 def get_categorized_cycles(
-    algs: list[tuple[str, str]], piece_type="edge"
-) -> dict[tuple[str, str], list[tuple[str, str]]]:
-    categorized_cycles: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    algs: list[Pair], piece_type: PieceType = "edge"
+) -> defaultdict[Pair, list[Pair]]:
+    categorized_cycles: defaultdict[Pair, list[Pair]] = defaultdict(list)
     buff = settings.dlin_buffers[piece_type]
     buffer_weight = {buf: i for i, buf in enumerate(buff)}
 
     for a, b in algs:
         ra, rb = rotate_to_buffer(a, buff), rotate_to_buffer(b, buff)
-        x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
-        categorized_cycles[(x, y)].append((a, b))
+        x, y = sorted([ra, rb], key=lambda k: buffer_weight[k])
+        categorized_cycles[Pair(x, y)].append(Pair(a, b))
 
     return categorized_cycles
 
@@ -213,7 +241,7 @@ def get_scramble_with_target_states(
 
     # generate random pairs
     edge_algs = gen_rand_pairs(avail_edge_pieces)
-    categorized_cycles = get_categorized_cycles(edge_algs)
+    categorized_cycles = get_categorized_cycles(edge_algs, "corner")
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
     print(edge_cycles)
     # -------------
