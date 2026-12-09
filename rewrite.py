@@ -113,28 +113,20 @@ def get_categorized_cycles(algs):
     return categorized_cycles
 
 
-def get_target_edge_state(edge_cyles) -> tuple[tuple[int], tuple[int]]:
-    pass
-
-
-def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count=3):
-
-    # TODO: switch this to be settings buffer or like from input for floating
-    cur_edge_loc = target_buffer
+def get_target_edge_state(
+    target_edge_buffer, edge_cycles, required_edge_pair_count
+) -> tuple[list[int], list[int]]:
+    cur_edge_loc = target_edge_buffer
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
-    edge_buffer_order = settings.dlin_buffers["edge"]
-    avail_edge_pieces = edge_buffer_order[edge_buffer_order.index(cur_edge_loc) + 1 :]
-
-    # generate rancom pairs
-    edge_algs = gen_rand_pairs(avail_edge_pieces)
-    categorized_cycles = get_categorized_cycles(edge_algs)
-    edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
-    print(edge_cycles)
-
     global edge_cycles_flat
     edge_cycles_flat = [*pair for pair in edge_cycles]
+
+    edge_buffer_order = settings.dlin_buffers["edge"]
+    avail_edge_pieces = edge_buffer_order[
+        edge_buffer_order.index(target_edge_buffer) + 1 :
+    ]
 
     remaining_edge_slots = set(avail_edge_pieces)
     remaining_edge_slots.discard(cur_edge_loc)
@@ -204,6 +196,30 @@ def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count
         j = CubeNamedStateEdges[sticker].value
         edge_ori[i] = ori
         edge_perm[i] = j
+
+    return edge_ori, edge_perm
+
+
+def get_scramble_with_target_states(
+    target_edge_buffer="UF", required_edge_pair_count=3
+):
+
+    # TODO: switch this to be settings buffer or like from input for floating
+
+    edge_buffer_order = settings.dlin_buffers["edge"]
+    avail_edge_pieces = edge_buffer_order[
+        edge_buffer_order.index(target_edge_buffer) + 1 :
+    ]
+
+    # generate rancom pairs
+    edge_algs = gen_rand_pairs(avail_edge_pieces)
+    categorized_cycles = get_categorized_cycles(edge_algs)
+    edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
+    print(edge_cycles)
+
+    edge_ori, edge_perm = get_target_edge_state(
+        target_edge_buffer, edge_cycles, required_edge_pair_count
+    )
 
     return solve_state(edge_ori, edge_perm)
 
