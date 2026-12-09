@@ -1,9 +1,9 @@
 from dlin import trace
-from rewrite import combined_cycles_flat, cycles_flat, scram
+from rewrite import combined_edge_cycles_flat, edge_cycles_flat, scram
 
 t = trace(scram)
 print(t)
-c = combined_cycles_flat.copy()
+c = combined_edge_cycles_flat.copy()
 c.pop()
 print(t["edge"][0])
 q = t["edge"][0]["targets"]
@@ -20,5 +20,5 @@ print(c, q)
 assert q == c
 
 
-for sticker in cycles_flat:
+for sticker in edge_cycles_flat:
     assert sticker in q and sticker in c
