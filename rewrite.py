@@ -5,6 +5,7 @@ from math import exp
 from typing import Literal, NamedTuple
 
 from dlin.tracer import rotate_to_buffer
+from Letterscheme.letterscheme import LetterScheme, convert_letterpairs
 from rewrite_cubestring import solve_state
 from Settings.settings import Settings
 from Ui.interface import CLIInterface
@@ -130,7 +131,6 @@ def get_categorized_cycles(
 ) -> defaultdict[Pair, list[Pair]]:
     categorized_cycles: defaultdict[Pair, list[Pair]] = defaultdict(list)
     buff = settings.dlin_buffers[piece_type]
-    print("DLIN BUFF", buff)
     buffer_weight = {buf: i for i, buf in enumerate(buff)}
 
     for a, b in algs:
@@ -144,19 +144,9 @@ def get_categorized_cycles(
 def get_target_edge_state(
     target_edge_buffer, edge_cycles
 ) -> tuple[list[int], list[int]]:
-    cur_edge_loc = target_edge_buffer
     edge_ori = [0] * 12
     edge_perm = list(range(12))
-
-    global edge_cycles_flat
-    edge_cycles_flat = [*pair for pair in edge_cycles]
-
     edge_buffer_order = settings.dlin_buffers["edge"]
-
-    # all buffers after cur buffer without used targets
-    remaining_edge_slots = set(
-        edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
-    ) - {rotate_to_buffer(p, edge_buffer_order) for p in edge_cycles_flat}
 
     # make cycle len even
     # TODO: Fix this 10 back to 11 after adding parity
@@ -164,22 +154,24 @@ def get_target_edge_state(
     is_edge_len_odd = first_edge_cycle_len % 2
     first_edge_cycle_len -= first_edge_cycle_len % 2
 
-    edge_placeholders = [None] * ((first_edge_cycle_len - len(edge_cycles) * 2) // 2)
-
-    combined_edge_cycles: list[tuple[str] | None] = edge_cycles + edge_placeholders
+    placeholder_count = first_edge_cycle_len // 2 - len(edge_cycles)
+    combined_edge_cycles = edge_cycles + [(None, None)] * placeholder_count
     random.shuffle(combined_edge_cycles)
 
-    global combined_edge_cycles_flat
-    combined_edge_cycles_flat = [
-        *(pair or (None, None)) for pair in combined_edge_cycles
-    ]
+    combined_edge_cycles_flat = [*pair for pair in combined_edge_cycles]
 
     if is_edge_len_odd:
         combined_edge_cycles_flat.append(None)
-    combined_edge_cycles_flat.append(cur_edge_loc)
+    combined_edge_cycles_flat.append(target_edge_buffer)
 
-    last_edge_loc = cur_edge_loc
-    print("combined_edge_cycles_flat", combined_edge_cycles_flat)
+    # all buffers after cur buffer without used targets
+    remaining_edge_slots = set(
+        edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
+    ) - {
+        rotate_to_buffer(p, edge_buffer_order) for p in [*pair for pair in edge_cycles]
+    }
+
+    last_edge_loc = cur_edge_loc = target_edge_buffer
     for sticker in combined_edge_cycles_flat:
         if sticker is None:
             sticker = random.choice(tuple(remaining_edge_slots))
@@ -203,13 +195,6 @@ def get_target_edge_state(
     if random.random() < 0.5:
         edge_ori[i] = 1 - edge_ori[i]
 
-    # NOTE: we first decide "main" cycle then randomly pick the rest
-    # This won't work for when we start doing it for floating tho
-    # We will need to start using the buffer order to keep prebuffers normalized
-
-    edge_buffer_order = settings.buffer_order
-    print(edge_buffer_order)
-
     # TODO: make perm not just even
     edge_layout = get_random_edge_layout(
         remaining_edge_slots, sum(edge_ori) % 2, is_edge_len_odd, 2
@@ -229,7 +214,6 @@ def get_scramble_with_target_states(
     target_edge_buffer="UF", required_edge_pair_count=3
 ):
 
-    # get cycles
     edge_buffer_order = settings.dlin_buffers["edge"]
     avail_edge_pieces = edge_buffer_order[
         edge_buffer_order.index(target_edge_buffer) + 1 :
@@ -239,9 +223,22 @@ def get_scramble_with_target_states(
     edge_algs = gen_rand_pairs(avail_edge_pieces)
     categorized_cycles = get_categorized_cycles(edge_algs, "edge")
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
-    print(edge_cycles)
+    edge_cycle_letters = " ".join(
+        convert_letterpairs(
+            [a + b for a, b in edge_cycles],
+            direction="loc_to_letter",
+            letter_scheme=LetterScheme(),
+            return_type="list",
+        )
+    )
+    # ui.result("Edge cycles", edge_cycles)
+    ui.result("Edge cycles names", edge_cycle_letters)
     # -------------
 
+    # NOTE: we first decide "main" cycle then randomly pick the rest
+    # This won't work for when we start doing it for floating tho
+    # We will need to start using the buffer order to keep prebuffers normalized
+    # get cycles
     edge_ori, edge_perm = get_target_edge_state(target_edge_buffer, edge_cycles)
 
     return solve_state(edge_ori, edge_perm)
