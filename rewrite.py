@@ -11,6 +11,8 @@ from Ui.interface import CLIInterface
 
 ui = CLIInterface()
 settings = Settings(ui)
+combined_cycles_flat = []
+cycles_flat = []
 
 
 class CubeNamedStateEdges(IntEnum):
@@ -59,24 +61,25 @@ def sample_first_cycle_length(
     return rng.choices(lengths, weights)[0]
 
 
+import random
+
+
 def get_random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
     pieces = list(pieces)
-    cubies = random.sample(pieces, len(pieces))
+    n = len(pieces)
 
-    indices = {p: i for i, p in enumerate(pieces)}
-    perm_parity = (
-        sum(
-            indices[cubies[i]] > indices[cubies[j]]
-            for i in range(len(pieces))
-            for j in range(i + 1, len(pieces))
-        )
-        % 2
-    )
+    cubies = pieces[:]
+    parity = 0
+    for i in range(n - 1, 0, -1):
+        j = random.randint(0, i)
+        if i != j:
+            cubies[i], cubies[j] = cubies[j], cubies[i]
+            parity ^= 1
 
-    if (cur_perm_parity + perm_parity) % 2:
+    if (cur_perm_parity + parity) % 2:
         cubies[0], cubies[1] = cubies[1], cubies[0]
 
-    orientations = [random.randrange(sides) for _ in pieces[:-1]]
+    orientations = [random.randrange(sides) for _ in range(n - 1)]
     orientations.append((-cur_ori_parity - sum(orientations)) % sides)
 
     return dict(zip(pieces, zip(cubies, orientations)))
@@ -144,6 +147,7 @@ def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count
     cycles = select_cycles(categorized_cycles, required_pair_count)
     print(cycles)
 
+    global cycles_flat
     cycles_flat = [*pair for pair in cycles]
 
     remaining_edge_slots = set(avail_pieces)
@@ -160,6 +164,7 @@ def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count
     combined_cycles: list[tuple[str] | None] = cycles + placeholders
     random.shuffle(combined_cycles)
 
+    global combined_cycles_flat
     combined_cycles_flat = [*(pair or (None, None)) for pair in combined_cycles]
 
     if is_odd:
@@ -189,7 +194,6 @@ def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count
 
     i = CubeNamedStateEdges[last_loc].value
     if random.random() < 0.5:
-        print("FLIPPED CUR LOC")
         edge_ori[i] = 1 - edge_ori[i]
 
     # NOTE: we first decide "main" cycle then randomly pick the rest
@@ -208,12 +212,6 @@ def get_scramble_with_target_states(target_buffer="UF", required_edge_pair_count
         j = CubeNamedStateEdges[sticker].value
         edge_ori[i] = ori
         edge_perm[i] = j
-
-    if not check_valid_perm(edge_perm):
-        *_, a, b = layout
-        i = CubeNamedStateEdges[a].value
-        j = CubeNamedStateEdges[b].value
-        edge_perm[i], edge_perm[j] = edge_perm[j], edge_perm[i]
 
     return solve_state(edge_ori, edge_perm)
 

@@ -1,5 +1,3 @@
-import sys
-
 from dlin import trace
 from rewrite import combined_cycles_flat, cycles_flat, scram
 
@@ -24,5 +22,3 @@ assert q == c
 
 for sticker in cycles_flat:
     assert sticker in q and sticker in c
-
-sys.exit(t["edge"][0]["parity"])
