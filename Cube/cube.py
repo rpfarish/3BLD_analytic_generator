@@ -1397,7 +1397,9 @@ class Cube:
         scram = (
             " ".join(self.scramble) if type(self.scramble) is list else self.scramble
         )
-        return dlin.trace(scramble=scram, swap=swap, buffers=self.settings.dlin_buffers)
+        return dlin.trace(
+            scramble=scram, swap=swap, buffers=self.settings._dlin_buffers
+        )
 
     def solve(self, max_depth=20, invert=False):
         # TODO:::: fix this to accept both letter schemes
@@ -1584,12 +1586,12 @@ class Cube:
         loc_to_perm = self.LOC_TO_PERM_EDGE
 
         buffer_weight = {
-            buf: i for i, buf in enumerate(self.settings.dlin_buffers["edge"])
+            buf: i for i, buf in enumerate(self.settings._dlin_buffers["edge"])
         }
 
         anchor = next(
             loc_to_perm[name]
-            for name in self.settings.dlin_buffers["edge"]
+            for name in self.settings._dlin_buffers["edge"]
             if loc_to_perm[name] not in fully_excluded
         )
         anchor_axis = AXIS_OF_LETTER[self.EDGE_COLORS[anchor][0]]

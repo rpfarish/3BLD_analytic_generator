@@ -96,7 +96,7 @@ class Solution:
             swap = None
 
         return dlin.trace(
-            scramble=self.scramble, swap=swap, buffers=self.settings.dlin_buffers
+            scramble=self.scramble, swap=swap, buffers=self.settings._dlin_buffers
         )
 
     def count_sandwich_floats(self):

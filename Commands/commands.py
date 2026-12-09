@@ -382,10 +382,10 @@ class Commands:
         # rotate name to buffer name
         # sort pair to buffer order
         buffer_weight = {
-            buf: i for i, buf in enumerate(self.settings.dlin_buffers["corner"])
+            buf: i for i, buf in enumerate(self.settings._dlin_buffers["corner"])
         }
 
-        buff = self.settings.dlin_buffers["corner"]
+        buff = self.settings._dlin_buffers["corner"]
 
         m = len(algs[-1])
         first = slice(m // 2)
@@ -485,7 +485,7 @@ class Commands:
         # rotate name to buffer name
         # sort pair to buffer order
         buffer_weight = {
-            buf: i for i, buf in enumerate(self.settings.dlin_buffers["edge"])
+            buf: i for i, buf in enumerate(self.settings._dlin_buffers["edge"])
         }
 
         m = len(algs[-1])

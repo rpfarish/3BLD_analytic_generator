@@ -272,7 +272,7 @@ class Drill:
         has_parity = (len(scramble.split()) - scramble.count("2")) % 2 == 1
         swap = self.settings.parity_swap_edges.split("-") if has_parity else None
 
-        return dlin.trace(scramble, swap=swap, buffers=self.settings.dlin_buffers)
+        return dlin.trace(scramble, swap=swap, buffers=self.settings._dlin_buffers)
 
     # -------------------------------------------------------------------------
     # Memo generation

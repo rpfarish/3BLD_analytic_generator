@@ -130,6 +130,7 @@ def get_categorized_cycles(
 ) -> defaultdict[Pair, list[Pair]]:
     categorized_cycles: defaultdict[Pair, list[Pair]] = defaultdict(list)
     buff = settings.dlin_buffers[piece_type]
+    print("DLIN BUFF", buff)
     buffer_weight = {buf: i for i, buf in enumerate(buff)}
 
     for a, b in algs:
@@ -141,7 +142,7 @@ def get_categorized_cycles(
 
 
 def get_target_edge_state(
-    target_edge_buffer, edge_cycles, required_edge_pair_count
+    target_edge_buffer, edge_cycles
 ) -> tuple[list[int], list[int]]:
     cur_edge_loc = target_edge_buffer
     edge_ori = [0] * 12
@@ -151,18 +152,16 @@ def get_target_edge_state(
     edge_cycles_flat = [*pair for pair in edge_cycles]
 
     edge_buffer_order = settings.dlin_buffers["edge"]
-    avail_edge_pieces = edge_buffer_order[
-        edge_buffer_order.index(target_edge_buffer) + 1 :
-    ]
 
-    remaining_edge_slots = set(avail_edge_pieces)
-    remaining_edge_slots.discard(cur_edge_loc)
+    # all buffers after cur buffer without used targets
+    remaining_edge_slots = set(
+        edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
+    ) - {rotate_to_buffer(p, edge_buffer_order) for p in edge_cycles_flat}
 
+    print("REMAINING EDGE SLOTS", remaining_edge_slots)
     # make cycle len even
     # TODO: Fix this 10 back to 11 after adding parity
-    first_edge_cycle_len = min(
-        sample_first_cycle_length(12, required_edge_pair_count), 10
-    )
+    first_edge_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
     is_edge_len_odd = first_edge_cycle_len % 2
     first_edge_cycle_len -= first_edge_cycle_len % 2
 
@@ -180,11 +179,10 @@ def get_target_edge_state(
         combined_edge_cycles_flat.append(None)
     combined_edge_cycles_flat.append(cur_edge_loc)
 
-    for p in edge_cycles_flat:
-        remaining_edge_slots.discard(rotate_to_buffer(p, edge_buffer_order))
-
     last_edge_loc = cur_edge_loc
+    print("combined_edge_cycles_flat", combined_edge_cycles_flat)
     for sticker in combined_edge_cycles_flat:
+        print("REMAINING EDGE SLOTS", remaining_edge_slots)
         if sticker is None:
             sticker = random.choice(tuple(remaining_edge_slots))
             remaining_edge_slots.discard(sticker)
@@ -241,14 +239,12 @@ def get_scramble_with_target_states(
 
     # generate random pairs
     edge_algs = gen_rand_pairs(avail_edge_pieces)
-    categorized_cycles = get_categorized_cycles(edge_algs, "corner")
+    categorized_cycles = get_categorized_cycles(edge_algs, "edge")
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
     print(edge_cycles)
     # -------------
 
-    edge_ori, edge_perm = get_target_edge_state(
-        target_edge_buffer, edge_cycles, required_edge_pair_count
-    )
+    edge_ori, edge_perm = get_target_edge_state(target_edge_buffer, edge_cycles)
 
     return solve_state(edge_ori, edge_perm)
 
