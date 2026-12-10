@@ -149,22 +149,21 @@ def get_target_edge_state(
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
-    buffer_order = settings.dlin_buffers["edge"]
 
     first_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
-    is_cycle_odd = first_cycle_len % 2
-    first_cycle_len -= first_cycle_len % 2
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
     combined_cycles = edge_cycles + [(None, None)] * placeholder_count
     random.shuffle(combined_cycles)
 
-    combined_cycles_flat = [*pair for pair in combined_cycles]
+    parity_target = [None] * (first_cycle_len % 2)
+    combined_cycles_flat = [
+        *[*pair for pair in combined_cycles],
+        *parity_target,
+        target_edge_buffer,
+    ]
 
-    if is_cycle_odd:
-        combined_cycles_flat.append(None)
-    combined_cycles_flat.append(target_edge_buffer)
-
+    buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
     # all buffers after cur buffer without used targets
     remaining_slots = set(
         buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
@@ -176,28 +175,24 @@ def get_target_edge_state(
         if sticker is None:
             sticker: str = get_edge_placeholder(remaining_slots)
 
-        i = CubeEdges[cur_loc].value
-        j = CubeEdges[sticker].value
-
+        edge_perm[i := CubeEdges[cur_loc].value] = CubeEdges[sticker].value
         # Get ori for edge after it gets placed (0 is oriented)
         edge_ori[i] = is_edge_ori(cur_loc) != is_edge_ori(sticker)
-        edge_perm[i] = j
 
         last_loc = cur_loc
         cur_loc = sticker
 
+    # Misorient buffer at the end of first the cycle?
     edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
 
     # NOTE: -------------------- PHASE 2 -----------------------
     edge_layout = get_random_edge_layout(
-        remaining_slots, sum(edge_ori) % 2, is_cycle_odd, 2
+        remaining_slots, sum(edge_ori) % 2, first_cycle_len % 2, 2
     )
 
     for loc, (sticker, ori) in edge_layout.items():
-        i = CubeEdges[loc].value
-        j = CubeEdges[sticker].value
+        edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
-        edge_perm[i] = j
 
     return edge_ori, edge_perm
 
