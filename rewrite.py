@@ -54,6 +54,46 @@ class CubeCorners(IntEnum):
     DBL = LDB = BDL = 7
 
 
+CORNER_FACELET_ORDER = {
+    "UBL": -1,
+    "UBR": 1,
+    "UFR": -1,
+    "UFL": 1,
+    "DFL": -1,
+    "DFR": 1,
+    "DBR": -1,
+    "DBL": 1,
+}
+
+
+CORNER_ORI = {
+    "UBL": 0,
+    "UBR": 0,
+    "UFR": 0,
+    "UFL": 0,
+    "LUB": 1,
+    "LUF": 2,
+    "LDF": 1,
+    "LDB": 2,
+    "FUL": 1,
+    "FUR": 2,
+    "FDR": 1,
+    "FDL": 2,
+    "RUF": 1,
+    "RUB": 2,
+    "RDB": 1,
+    "RDF": 2,
+    "BUR": 1,
+    "BUL": 2,
+    "BDL": 1,
+    "BDR": 2,
+    "DFL": 0,
+    "DFR": 0,
+    "DBR": 0,
+    "DBL": 0,
+}
+
+
 def select_cycles(
     categorize_cycles: dict[Pair, list[Pair]],
     max_cycle_len: int = 3,
@@ -76,6 +116,10 @@ def select_cycles(
 
 def is_edge_ori(pair: str) -> bool:
     return pair[0] in "UD" or pair[0] in "FB" and pair[1] not in "UD"
+
+
+def is_corner_ori(pair: str) -> bool:
+    return pair[0] in "UD"
 
 
 def sample_first_cycle_length(
@@ -101,7 +145,7 @@ def sample_first_cycle_length(
     return rng.choices(lengths, weights)[0]
 
 
-def get_random_edge_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
+def get_random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
     pieces = list(pieces)
     n = len(pieces)
 
@@ -158,6 +202,13 @@ def get_edge_placeholder(remaining_edge_slots: set[str]) -> str:
     sticker = random.choice(tuple(remaining_edge_slots))
     remaining_edge_slots.discard(sticker)
     sticker: str = sticker[:: random.choice((-1, 1))]
+    return sticker
+
+
+def get_corner_placeholder(remaining_corner_slots: set[str]) -> str:
+    sticker = random.choice(tuple(remaining_corner_slots))
+    remaining_corner_slots.discard(sticker)
+    sticker = maybe_rotate_corner(sticker)
     return sticker
 
 
@@ -218,7 +269,7 @@ def get_target_edge_state(
     edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
 
     # NOTE: -------------------- PHASE 2 -----------------------
-    edge_layout = get_random_edge_layout(
+    edge_layout = get_random_layout(
         remaining_slots, sum(edge_ori) % 2, first_cycle_len % 2, 2
     )
 
@@ -227,6 +278,59 @@ def get_target_edge_state(
         edge_ori[i] = ori
 
     return edge_ori, edge_perm
+
+
+def get_target_corner_state(
+    target_corner_buffer, corner_cycles, parity
+) -> tuple[list[int], list[int]]:
+    corner_ori = [0] * 8
+    corner_perm = list(range(8))
+
+    first_cycle_len = min(sample_first_cycle_length(8, len(corner_cycles)), 6)
+
+    placeholder_count = first_cycle_len // 2 - len(corner_cycles)
+    combined_cycles = corner_cycles + [(None, None)] * placeholder_count
+    random.shuffle(combined_cycles)
+
+    parity_target = [None] * (first_cycle_len % 2)
+    combined_cycles_flat = [
+        *[*pair for pair in combined_cycles],
+        *parity_target,
+        target_corner_buffer,
+    ]
+
+    buffer_order = settings.dlin_buffers["corner"]  # don't want UFR cycles from UFL
+    # all buffers after cur buffer without used targets
+    remaining_slots = set(
+        buffer_order[buffer_order.index(target_corner_buffer) + 1 :]
+    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in corner_cycles]}
+
+    # NOTE: -------------------- PHASE 1 -----------------------
+    last_loc = cur_loc = target_corner_buffer
+    for sticker in combined_cycles_flat:
+        if sticker is None:
+            sticker: str = get_corner_placeholder(remaining_slots)
+
+        corner_perm[i := CubeCorners[cur_loc].value] = CubeCorners[sticker].value
+        # Get ori for corner after it gets placed (0 is oriented)
+        corner_ori[i] = (CORNER_ORI[sticker] - CORNER_ORI[cur_loc]) % 3
+
+        last_loc = cur_loc
+        cur_loc = sticker
+
+    # Misorient buffer at the end of first the cycle?
+    corner_ori[CubeCorners[last_loc].value] = random.randrange(3)
+
+    # NOTE: -------------------- PHASE 2 -----------------------
+    corner_layout = get_random_layout(
+        remaining_slots, sum(corner_ori) % 3, first_cycle_len % 2, 3
+    )
+
+    for loc, (sticker, ori) in corner_layout.items():
+        corner_perm[i := CubeCorners[loc].value] = CubeCorners[sticker].value
+        corner_ori[i] = ori
+
+    return corner_ori, corner_perm
 
 
 def get_scramble_with_target_states(
@@ -282,11 +386,16 @@ def get_scramble_with_target_states(
     # -------------------------------------- SOLVE CUBE --------------------------------------
     has_parity = random.getrandbits(1)
 
+    # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
+    corner_ori, corner_perm = get_target_corner_state(
+        target_corner_buffer, corner_cycles, parity=has_parity
+    )
+
     edge_ori, edge_perm = get_target_edge_state(
         target_edge_buffer, edge_cycles, parity=has_parity
     )
 
-    return solve_state(edge_ori, edge_perm)
+    return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
 
 
 scram = get_scramble_with_target_states("UF", 3)
