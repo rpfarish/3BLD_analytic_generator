@@ -24,7 +24,7 @@ class Pair(NamedTuple):
     second: str
 
 
-class CubeNamedStateEdges(IntEnum):
+class CubeEdges(IntEnum):
     UB = BU = 0
     UR = RU = 1
     UF = FU = 2
@@ -57,10 +57,6 @@ def select_cycles(
             used.add(b)
 
     return cycles
-
-
-def should_not_be_ori_edge(dest: bool, sticker: bool) -> int:
-    return int(dest != sticker)
 
 
 def is_edge_ori(pair: str) -> bool:
@@ -126,6 +122,13 @@ def gen_rand_pairs(avail_pieces):
     return list(algs)
 
 
+def get_edge_placeholder(remaining_edge_slots: set[str]) -> str:
+    sticker = random.choice(tuple(remaining_edge_slots))
+    remaining_edge_slots.discard(sticker)
+    sticker: str = sticker[:: random.choice((-1, 1))]
+    return sticker
+
+
 def get_categorized_cycles(
     algs: list[Pair], piece_type: PieceType = "edge"
 ) -> defaultdict[Pair, list[Pair]]:
@@ -146,64 +149,53 @@ def get_target_edge_state(
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
-    edge_buffer_order = settings.dlin_buffers["edge"]
+    buffer_order = settings.dlin_buffers["edge"]
 
-    # make cycle len even
-    # TODO: Fix this 10 back to 11 after adding parity
-    first_edge_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
-    is_edge_len_odd = first_edge_cycle_len % 2
-    first_edge_cycle_len -= first_edge_cycle_len % 2
+    first_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
+    is_cycle_odd = first_cycle_len % 2
+    first_cycle_len -= first_cycle_len % 2
 
-    placeholder_count = first_edge_cycle_len // 2 - len(edge_cycles)
-    combined_edge_cycles = edge_cycles + [(None, None)] * placeholder_count
-    random.shuffle(combined_edge_cycles)
+    placeholder_count = first_cycle_len // 2 - len(edge_cycles)
+    combined_cycles = edge_cycles + [(None, None)] * placeholder_count
+    random.shuffle(combined_cycles)
 
-    combined_edge_cycles_flat = [*pair for pair in combined_edge_cycles]
+    combined_cycles_flat = [*pair for pair in combined_cycles]
 
-    if is_edge_len_odd:
-        combined_edge_cycles_flat.append(None)
-    combined_edge_cycles_flat.append(target_edge_buffer)
+    if is_cycle_odd:
+        combined_cycles_flat.append(None)
+    combined_cycles_flat.append(target_edge_buffer)
 
     # all buffers after cur buffer without used targets
-    remaining_edge_slots = set(
-        edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
-    ) - {
-        rotate_to_buffer(p, edge_buffer_order) for p in [*pair for pair in edge_cycles]
-    }
+    remaining_slots = set(
+        buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
+    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]}
 
-    last_edge_loc = cur_edge_loc = target_edge_buffer
-    for sticker in combined_edge_cycles_flat:
+    # NOTE: -------------------- PHASE 1 -----------------------
+    last_loc = cur_loc = target_edge_buffer
+    for sticker in combined_cycles_flat:
         if sticker is None:
-            sticker = random.choice(tuple(remaining_edge_slots))
-            remaining_edge_slots.discard(sticker)
-            inv = random.choice((-1, 1))
-            sticker: str = sticker[::inv]
+            sticker: str = get_edge_placeholder(remaining_slots)
 
-        i = CubeNamedStateEdges[cur_edge_loc].value
-        j = CubeNamedStateEdges[sticker].value
+        i = CubeEdges[cur_loc].value
+        j = CubeEdges[sticker].value
 
         # Get ori for edge after it gets placed (0 is oriented)
-        edge_ori[i] = should_not_be_ori_edge(
-            is_edge_ori(cur_edge_loc), is_edge_ori(sticker)
-        )
+        edge_ori[i] = is_edge_ori(cur_loc) != is_edge_ori(sticker)
         edge_perm[i] = j
-        last_edge_loc = cur_edge_loc
 
-        cur_edge_loc = sticker
+        last_loc = cur_loc
+        cur_loc = sticker
 
-    i = CubeNamedStateEdges[last_edge_loc].value
-    if random.random() < 0.5:
-        edge_ori[i] = 1 - edge_ori[i]
+    edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
 
-    # TODO: make perm not just even
+    # NOTE: -------------------- PHASE 2 -----------------------
     edge_layout = get_random_edge_layout(
-        remaining_edge_slots, sum(edge_ori) % 2, is_edge_len_odd, 2
+        remaining_slots, sum(edge_ori) % 2, is_cycle_odd, 2
     )
 
-    # apply second state random state generation
     for loc, (sticker, ori) in edge_layout.items():
-        i = CubeNamedStateEdges[loc].value
-        j = CubeNamedStateEdges[sticker].value
+        i = CubeEdges[loc].value
+        j = CubeEdges[sticker].value
         edge_ori[i] = ori
         edge_perm[i] = j
 
@@ -239,6 +231,8 @@ def get_scramble_with_target_states(
     # This won't work for when we start doing it for floating tho
     # We will need to start using the buffer order to keep prebuffers normalized
     # get cycles
+    has_parity = random.getrandbits(1)
+
     edge_ori, edge_perm = get_target_edge_state(target_edge_buffer, edge_cycles)
 
     return solve_state(edge_ori, edge_perm)
