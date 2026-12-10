@@ -234,7 +234,7 @@ def convert_letterpairs(
     raise ValueError(f"Invalid return_type '{return_type}'. Must be 'set' or 'list'")
 
 
-def sort_face_precedence(cell):
+def sort_face_precedence(cell: str) -> str:
     name = list(cell)
     face_precedence = {"U": 0, "D": 0, "F": 1, "B": 1, "R": 2, "L": 2, "": 3}
     name[1:] = sorted(name[1:], key=lambda x: face_precedence[x])

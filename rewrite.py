@@ -5,7 +5,11 @@ from math import exp
 from typing import Literal, NamedTuple
 
 from dlin.tracer import rotate_to_buffer
-from Letterscheme.letterscheme import LetterScheme, convert_letterpairs
+from Letterscheme.letterscheme import (
+    LetterScheme,
+    convert_letterpairs,
+    sort_face_precedence,
+)
 from rewrite_cubestring import solve_state
 from Settings.settings import Settings
 from Ui.interface import CLIInterface
@@ -37,6 +41,17 @@ class CubeEdges(IntEnum):
     FL = LF = 9
     BL = LB = 10
     BR = RB = 11
+
+
+class CubeCorners(IntEnum):
+    UBL = BUL = LUB = 0
+    UBR = RUB = BUR = 1
+    UFR = FUR = RUF = 2
+    UFL = LUF = FUL = 3
+    DFL = FDL = LDF = 4
+    DFR = RDF = FDR = 5
+    DBR = BDR = RDB = 6
+    DBL = LDB = BDL = 7
 
 
 def select_cycles(
@@ -122,6 +137,23 @@ def gen_rand_pairs(avail_pieces):
     return list(algs)
 
 
+def maybe_rotate_corner(p: str) -> str:
+    a = list(p)
+    random.shuffle(a)
+    return sort_face_precedence("".join(a))
+
+
+def gen_rand_pairs_corners(avail_pieces):
+    algs = set()
+
+    for _ in range(1000):
+        a, b = random.choice(avail_pieces), random.choice(avail_pieces)
+        if a != b:
+            algs.add((maybe_rotate_corner(a), maybe_rotate_corner(b)))
+
+    return list(algs)
+
+
 def get_edge_placeholder(remaining_edge_slots: set[str]) -> str:
     sticker = random.choice(tuple(remaining_edge_slots))
     remaining_edge_slots.discard(sticker)
@@ -145,7 +177,7 @@ def get_categorized_cycles(
 
 
 def get_target_edge_state(
-    target_edge_buffer, edge_cycles
+    target_edge_buffer, edge_cycles, parity
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
@@ -198,7 +230,10 @@ def get_target_edge_state(
 
 
 def get_scramble_with_target_states(
-    target_edge_buffer="UF", required_edge_pair_count=3
+    target_edge_buffer="UF",
+    required_edge_pair_count=3,
+    target_corner_buffer="UFR",
+    required_corner_pair_count=2,
 ):
 
     edge_buffer_order = settings.dlin_buffers["edge"]
@@ -206,7 +241,7 @@ def get_scramble_with_target_states(
         edge_buffer_order.index(target_edge_buffer) + 1 :
     ]
 
-    # generate random pairs
+    # generate random edge pairs
     edge_algs = gen_rand_pairs(avail_edge_pieces)
     categorized_cycles = get_categorized_cycles(edge_algs, "edge")
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
@@ -218,7 +253,6 @@ def get_scramble_with_target_states(
             return_type="list",
         )
     )
-    # ui.result("Edge cycles", edge_cycles)
     ui.result("Edge cycles names", edge_cycle_letters)
     # -------------
 
@@ -226,12 +260,48 @@ def get_scramble_with_target_states(
     # This won't work for when we start doing it for floating tho
     # We will need to start using the buffer order to keep prebuffers normalized
     # get cycles
+
+    corner_buffer_order = settings.dlin_buffers["corner"]
+    avail_corner_pieces = corner_buffer_order[
+        corner_buffer_order.index(target_corner_buffer) + 1 :
+    ]
+    # generate random corner pairs
+    corner_algs = gen_rand_pairs_corners(avail_corner_pieces)
+    categorized_cycles = get_categorized_cycles(corner_algs, "corner")
+    corner_cycles = select_cycles(categorized_cycles, required_corner_pair_count)
+    corner_cycle_letters = " ".join(
+        convert_letterpairs(
+            [a + b for a, b in corner_cycles],
+            direction="loc_to_letter",
+            letter_scheme=LetterScheme(),
+            return_type="list",
+        )
+    )
+    ui.result("Corner cycles names", corner_cycle_letters)
+
+    # -------------------------------------- SOLVE CUBE --------------------------------------
     has_parity = random.getrandbits(1)
 
-    edge_ori, edge_perm = get_target_edge_state(target_edge_buffer, edge_cycles)
+    edge_ori, edge_perm = get_target_edge_state(
+        target_edge_buffer, edge_cycles, parity=has_parity
+    )
 
     return solve_state(edge_ori, edge_perm)
 
 
 scram = get_scramble_with_target_states("UF", 3)
 ui.result("Scramble", scram)
+
+
+# corner_ori = [0] * 8
+# corner_perm = list(range(8))
+# print(len(corner_perm))
+# corner_ori = [0, 1, 2, 0, 1, 2, 1, 2]
+# print(sum(corner_ori))
+# corner_perm = [1, 7, 6, 5, 2, 4, 3, 0]
+#
+#
+# SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
+# print(SOLVED_FACELETS)
+# scram = solve_state_corners(corner_ori, corner_perm)
+# print(scram)
