@@ -623,7 +623,9 @@ def get_scramble_with_target_states(
     return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
 
 
-scram = get_scramble_with_target_states("UL", 2, weakswap=True)
+scram = get_scramble_with_target_states(
+    "UL", 2, target_corner_buffer="RDF", required_corner_pair_count=1, weakswap=True
+)
 ui.result("Scramble", scram)
 # with open("scrams.txt", "a") as f:
 #     print(scram, file=f)
