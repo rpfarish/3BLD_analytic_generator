@@ -246,31 +246,54 @@ def get_categorized_cycles(
     return categorized_cycles
 
 
+def fit_cycle_len(k: int, n_after: int, parity: int) -> int:
+    """Phase 2 needs 2 spare pieces to fix parity, otherwise the cycle itself must match it."""
+    spare = n_after - k
+    if spare < 2 and k % 2 != parity:
+        k += 1 if spare else -1
+    return k
+
+
+def get_earlier_chains(
+    buffer_order: list[str], target_buffer: str, free: int, solved_chance: float
+) -> dict[str, list[str | None]]:
+    """
+    Perfect cycles (even, and closed so oriented) for every buffer before the target.
+    Buffer i (0 = earliest) stays solved with probability solved_chance ** (i + 1).
+    """
+    chains = {}
+    for i, buffer in enumerate(buffer_order[: buffer_order.index(target_buffer)]):
+        k = random.choice((2, 4))
+        if random.random() < solved_chance ** (i + 1) or free - k < 2:
+            continue
+        free -= k  # always leave >= 2 pieces for phase 2
+        chains[buffer] = [None] * k + [buffer]
+    return chains
+
+
 def get_target_edge_state(
-    target_edge_buffer, edge_cycles, parity, weakswap=False
+    target_edge_buffer, edge_cycles, parity, solved_chance=0.5
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
     buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
+    after_buffer = buffer_order[buffer_order.index(target_edge_buffer) + 1 :]  # NEW
     # all buffers after cur buffer without used targets
-    remaining_slots = set(
-        buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
-    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]}
+    remaining_slots = set(after_buffer) - {
+        rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]
+    }
 
-    first_cycle_len = sample_first_cycle_length(12, len(edge_cycles))
+    first_cycle_len = sample_first_cycle_length(
+        len(after_buffer) + 1,
+        len(edge_cycles),  # CHANGED: was 12
+    )
     print("edges")
     print("given cycle len", first_cycle_len)
 
-    if weakswap:
-        # only cap by how many pieces exist, the swap below absorbs the parity
-        first_cycle_len = min(
-            first_cycle_len, len(remaining_slots) + 2 * len(edge_cycles)
-        )
-    elif not parity:
-        first_cycle_len = min(10, first_cycle_len)
-    elif first_cycle_len == 11:
-        first_cycle_len = 10
+    first_cycle_len = fit_cycle_len(
+        first_cycle_len, len(after_buffer), parity
+    )  # CHANGED: replaces the caps
     print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
@@ -284,71 +307,73 @@ def get_target_edge_state(
         target_edge_buffer,
     ]
 
+    # NEW: the target cycle, then a perfect cycle for each earlier buffer that isn't solved
+    chains = {target_edge_buffer: combined_cycles_flat} | get_earlier_chains(
+        buffer_order,
+        target_edge_buffer,
+        len(remaining_slots) - combined_cycles_flat.count(None),
+        solved_chance,
+    )
+
     # NOTE: -------------------- PHASE 1 -----------------------
-    last_loc = cur_loc = target_edge_buffer
-    for sticker in combined_cycles_flat:
-        if sticker is None:
-            sticker: str = get_edge_placeholder(remaining_slots)
+    for buffer, chain in chains.items():  # CHANGED
+        cur_loc = buffer
+        for sticker in chain:
+            if sticker is None:
+                sticker: str = get_edge_placeholder(remaining_slots)
 
-        edge_perm[i := CubeEdges[cur_loc].value] = CubeEdges[sticker].value
-        # Get ori for edge after it gets placed (0 is oriented)
-        edge_ori[i] = is_edge_ori(cur_loc) != is_edge_ori(sticker)
+            edge_perm[i := CubeEdges[cur_loc].value] = CubeEdges[sticker].value
+            # Get ori for edge after it gets placed (0 is oriented)
+            edge_ori[i] = is_edge_ori(cur_loc) != is_edge_ori(sticker)
 
-        last_loc = cur_loc
-        cur_loc = sticker
+            cur_loc = sticker
 
-    # Misorient buffer at the end of first the cycle?
-    if remaining_slots:  # nothing to absorb the flip otherwise
-        edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
+    # Misorient buffer at the end of the first cycle? (slot holding the buffer piece)
+    if remaining_slots:  # CHANGED: nothing to absorb the flip otherwise
+        edge_ori[edge_perm.index(CubeEdges[target_edge_buffer].value)] ^= (
+            random.getrandbits(1)
+        )
 
     # NOTE: -------------------- PHASE 2 -----------------------
-    if not weakswap:
-        swap = parity  # pseudoswap only when there's parity
-    elif len(remaining_slots) >= 2:
-        swap = random.getrandbits(1)  # weakswap: 50/50
-    else:
-        swap = (parity - first_cycle_len) % 2  # layout can't fix parity, so force it
-
-    # layout parity is whatever makes the total edge parity equal `parity`
-    layout_parity = (parity - first_cycle_len - swap) % 2
-
-    ur = rotate_to_buffer("UR", buffer_order)
     edge_layout = get_random_layout(
-        sorted(
-            remaining_slots, key=lambda s: s == ur
-        ),  # UR last, so the parity fix-up skips it
+        remaining_slots,
         sum(edge_ori) % 2,
-        layout_parity,
-        2,
+        (first_cycle_len + parity) % 2,
+        2,  # CHANGED
     )
 
     for loc, (sticker, ori) in edge_layout.items():
         edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
 
-    if swap:
-        i, j = edge_perm.index(1), edge_perm.index(2)
-        edge_perm[i] = 2
-        edge_perm[j] = 1
-
     return edge_ori, edge_perm
 
 
 def get_target_corner_state(
-    target_corner_buffer, corner_cycles, parity
+    target_corner_buffer, corner_cycles, parity, solved_chance=0.5
 ) -> tuple[list[int], list[int]]:
     corner_ori = [0] * 8
     corner_perm = list(range(8))
 
-    first_cycle_len = sample_first_cycle_length(8, len(corner_cycles))
+    buffer_order = settings.dlin_buffers["corner"]  # don't want UFR cycles from UFL
+    after_buffer = buffer_order[
+        buffer_order.index(target_corner_buffer) + 1 :
+    ]  # MOVED UP
+    # all buffers after cur buffer without used targets
+    remaining_slots = set(after_buffer) - {
+        rotate_to_buffer(p, buffer_order) for p in [*pair for pair in corner_cycles]
+    }
+
+    first_cycle_len = sample_first_cycle_length(
+        len(after_buffer) + 1,
+        len(corner_cycles),  # CHANGED: was 8
+    )
     print("corners")
     print("given cycle len", first_cycle_len)
 
-    if not parity:
-        first_cycle_len = min(6, first_cycle_len)
-    elif parity and first_cycle_len == 6:
-        first_cycle_len = 7
-
+    first_cycle_len = fit_cycle_len(
+        first_cycle_len, len(after_buffer), parity
+    )  # CHANGED
     print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(corner_cycles)
@@ -362,28 +387,32 @@ def get_target_corner_state(
         target_corner_buffer,
     ]
 
-    buffer_order = settings.dlin_buffers["corner"]  # don't want UFR cycles from UFL
-    # all buffers after cur buffer without used targets
-    remaining_slots = set(
-        buffer_order[buffer_order.index(target_corner_buffer) + 1 :]
-    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in corner_cycles]}
+    # NEW
+    chains = {target_corner_buffer: combined_cycles_flat} | get_earlier_chains(
+        buffer_order,
+        target_corner_buffer,
+        len(remaining_slots) - combined_cycles_flat.count(None),
+        solved_chance,
+    )
 
     # NOTE: -------------------- PHASE 1 -----------------------
-    last_loc = cur_loc = target_corner_buffer
-    for sticker in combined_cycles_flat:
-        if sticker is None:
-            sticker: str = get_corner_placeholder(remaining_slots)
+    for buffer, chain in chains.items():  # CHANGED
+        cur_loc = buffer
+        for sticker in chain:
+            if sticker is None:
+                sticker: str = get_corner_placeholder(remaining_slots)
 
-        corner_perm[i := CubeCorners[cur_loc].value] = CubeCorners[sticker].value
-        # Get ori for corner after it gets placed (0 is oriented)
-        corner_ori[i] = (CORNER_ORI[sticker] - CORNER_ORI[cur_loc]) % 3
+            corner_perm[i := CubeCorners[cur_loc].value] = CubeCorners[sticker].value
+            # Get ori for corner after it gets placed (0 is oriented)
+            corner_ori[i] = (CORNER_ORI[sticker] - CORNER_ORI[cur_loc]) % 3
 
-        last_loc = cur_loc
-        cur_loc = sticker
+            cur_loc = sticker
 
-    # Misorient buffer at the end of first the cycle?
+    # Misorient buffer at the end of the first cycle?
     if remaining_slots:
-        corner_ori[CubeCorners[last_loc].value] = random.randrange(3)
+        corner_ori[corner_perm.index(CubeCorners[target_corner_buffer].value)] = (
+            random.randrange(3)
+        )  # CHANGED
 
     # NOTE: -------------------- PHASE 2 -----------------------
     print(f"{ remaining_slots= }")
@@ -452,13 +481,17 @@ def get_scramble_with_target_states(
     has_parity = random.getrandbits(1)
     print(f"{has_parity=}")
 
+    solved_chance = 1 / 24
     # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
     corner_ori, corner_perm = get_target_corner_state(
-        target_corner_buffer, corner_cycles, parity=has_parity
+        target_corner_buffer,
+        corner_cycles,
+        parity=has_parity,
+        solved_chance=solved_chance,
     )
 
     edge_ori, edge_perm = get_target_edge_state(
-        target_edge_buffer, edge_cycles, parity=has_parity, weakswap=weakswap
+        target_edge_buffer, edge_cycles, parity=has_parity, solved_chance=solved_chance
     )
 
     assert check_valid_perm(corner_perm) == check_valid_perm(edge_perm)
@@ -475,8 +508,10 @@ def get_scramble_with_target_states(
     return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
 
 
-scram = get_scramble_with_target_states("UF", 4, weakswap=True)
+scram = get_scramble_with_target_states("UL", 2, weakswap=True)
 ui.result("Scramble", scram)
+# with open("scrams.txt", "a") as f:
+#     print(scram, file=f)
 
 
 # corner_ori = [0] * 8
