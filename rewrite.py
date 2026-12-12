@@ -94,6 +94,25 @@ CORNER_ORI = {
 }
 
 
+def check_valid_perm(state):
+    state = list(state)
+
+    res = 0
+    print(state)
+    c = 0
+    while c < len(state):
+        cur = state[c]
+        if c == cur:
+            c += 1
+            continue
+
+        target = state[c]
+        state[c], state[target] = state[target], state[c]
+        res += 1
+
+    return res % 2 == 0
+
+
 def select_cycles(
     categorize_cycles: dict[Pair, list[Pair]],
     max_cycle_len: int = 3,
@@ -233,7 +252,15 @@ def get_target_edge_state(
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
-    first_cycle_len = min(sample_first_cycle_length(12, len(edge_cycles)), 10)
+    first_cycle_len = sample_first_cycle_length(12, len(edge_cycles))
+    print("edges")
+    print("given cycle len", first_cycle_len)
+
+    if not parity:
+        first_cycle_len = min(10, first_cycle_len)
+    elif parity and first_cycle_len == 11:
+        first_cycle_len = 10
+    print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
     combined_cycles = edge_cycles + [(None, None)] * placeholder_count
@@ -277,6 +304,12 @@ def get_target_edge_state(
         edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
 
+    # pseudoswap for parity
+    if parity:
+        i, j = edge_perm.index(1), edge_perm.index(2)
+        edge_perm[i] = 2
+        edge_perm[j] = 1
+
     return edge_ori, edge_perm
 
 
@@ -286,7 +319,16 @@ def get_target_corner_state(
     corner_ori = [0] * 8
     corner_perm = list(range(8))
 
-    first_cycle_len = min(sample_first_cycle_length(8, len(corner_cycles)), 6)
+    first_cycle_len = sample_first_cycle_length(8, len(corner_cycles))
+    print("corners")
+    print("given cycle len", first_cycle_len)
+
+    if not parity:
+        first_cycle_len = min(6, first_cycle_len)
+    elif parity and first_cycle_len == 6:
+        first_cycle_len = 7
+
+    print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(corner_cycles)
     combined_cycles = corner_cycles + [(None, None)] * placeholder_count
@@ -319,11 +361,13 @@ def get_target_corner_state(
         cur_loc = sticker
 
     # Misorient buffer at the end of first the cycle?
-    corner_ori[CubeCorners[last_loc].value] = random.randrange(3)
+    if remaining_slots:
+        corner_ori[CubeCorners[last_loc].value] = random.randrange(3)
 
     # NOTE: -------------------- PHASE 2 -----------------------
+    print(f"{ remaining_slots= }")
     corner_layout = get_random_layout(
-        remaining_slots, sum(corner_ori) % 3, first_cycle_len % 2, 3
+        remaining_slots, sum(corner_ori) % 3, (first_cycle_len + parity) % 2, 3
     )
 
     for loc, (sticker, ori) in corner_layout.items():
@@ -385,6 +429,8 @@ def get_scramble_with_target_states(
 
     # -------------------------------------- SOLVE CUBE --------------------------------------
     has_parity = random.getrandbits(1)
+    print(f"{has_parity=}")
+    # TODO: NEXT ADD PARITY
 
     # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
     corner_ori, corner_perm = get_target_corner_state(
@@ -394,6 +440,15 @@ def get_scramble_with_target_states(
     edge_ori, edge_perm = get_target_edge_state(
         target_edge_buffer, edge_cycles, parity=has_parity
     )
+
+    print(
+        "check has no parity",
+        "corners",
+        check_valid_perm(corner_perm),
+        "edges",
+        check_valid_perm(edge_perm),
+    )
+    assert check_valid_perm(corner_perm) == check_valid_perm(edge_perm)
 
     return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
 
