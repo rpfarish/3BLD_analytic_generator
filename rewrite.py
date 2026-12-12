@@ -252,14 +252,19 @@ def get_target_edge_state(
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
+    # MOVED UP: needed for the length cap below
+    buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
+    # all buffers after cur buffer without used targets
+    remaining_slots = set(
+        buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
+    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]}
+
     first_cycle_len = sample_first_cycle_length(12, len(edge_cycles))
     print("edges")
     print("given cycle len", first_cycle_len)
 
-    if not parity:
-        first_cycle_len = min(10, first_cycle_len)
-    elif parity and first_cycle_len == 11:
-        first_cycle_len = 10
+    # CHANGED: parity caps removed, only cap by how many pieces exist
+    first_cycle_len = min(first_cycle_len, len(remaining_slots) + 2 * len(edge_cycles))
     print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
@@ -272,12 +277,6 @@ def get_target_edge_state(
         *parity_target,
         target_edge_buffer,
     ]
-
-    buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
-    # all buffers after cur buffer without used targets
-    remaining_slots = set(
-        buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
-    ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]}
 
     # NOTE: -------------------- PHASE 1 -----------------------
     last_loc = cur_loc = target_edge_buffer
@@ -293,19 +292,31 @@ def get_target_edge_state(
         cur_loc = sticker
 
     # Misorient buffer at the end of first the cycle?
-    edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
+    if remaining_slots:  # CHANGED: nothing to absorb the flip otherwise
+        edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
 
     # NOTE: -------------------- PHASE 2 -----------------------
+    # NEW: pseudoswap is a 50/50 coin, forced when the layout can't fix parity
+    swap = (
+        random.getrandbits(1)
+        if len(remaining_slots) >= 2
+        else (parity - first_cycle_len) % 2
+    )
+    layout_parity = (parity - first_cycle_len - swap) % 2
+
+    ur = rotate_to_buffer("UR", buffer_order)
     edge_layout = get_random_layout(
-        remaining_slots, sum(edge_ori) % 2, first_cycle_len % 2, 2
+        sorted(remaining_slots, key=lambda s: s == ur),  # CHANGED: UR last
+        sum(edge_ori) % 2,
+        layout_parity,  # CHANGED
+        2,
     )
 
     for loc, (sticker, ori) in edge_layout.items():
         edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
 
-    # pseudoswap for parity
-    if parity:
+    if swap:  # CHANGED: was `if parity`
         i, j = edge_perm.index(1), edge_perm.index(2)
         edge_perm[i] = 2
         edge_perm[j] = 1
