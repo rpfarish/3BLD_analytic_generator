@@ -164,7 +164,16 @@ def sample_first_cycle_length(
     return rng.choices(lengths, weights)[0]
 
 
-def get_random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
+def get_random_layout(pieces, cur_ori_sum, leftover_perm_parity, sides):
+    """
+    Uniformly random layout of the leftover pieces.
+
+    leftover_perm_parity is the parity (0 even, 1 odd) the leftover permutation
+    must have. If the shuffle lands on the wrong parity, two leftover pieces
+    are exchanged. A fixed transposition maps wrong parity perms 1:1 onto right
+    parity perms, so the result stays uniform. This needs at least 2 leftover
+    pieces, which plan_cycles guarantees.
+    """
     pieces = list(pieces)
     n = len(pieces)
 
@@ -176,11 +185,13 @@ def get_random_layout(pieces, cur_ori_parity, cur_perm_parity, sides):
             cubies[i], cubies[j] = cubies[j], cubies[i]
             parity ^= 1
 
-    if (cur_perm_parity + parity) % 2:
+    if parity != leftover_perm_parity:
+        if n < 2:
+            raise ValueError("Leftover parity fix needs at least 2 leftover pieces")
         cubies[0], cubies[1] = cubies[1], cubies[0]
 
     orientations = [random.randrange(sides) for _ in range(n - 1)]
-    orientations.append((-cur_ori_parity - sum(orientations)) % sides)
+    orientations.append((-cur_ori_sum - sum(orientations)) % sides)
 
     return dict(zip(pieces, zip(cubies, orientations)))
 
@@ -246,55 +257,171 @@ def get_categorized_cycles(
     return categorized_cycles
 
 
-def fit_cycle_len(k: int, n_after: int, parity: int) -> int:
-    """Phase 2 needs 2 spare pieces to fix parity, otherwise the cycle itself must match it."""
-    spare = n_after - k
-    if spare < 2 and k % 2 != parity:
-        k += 1 if spare else -1
-    return k
+GROUP_SIZES = (1, 2, 3, 4, 5)
+GROUP_WEIGHTS = (4, 2, 3, 1, 1)
+
+
+def cycle_pad(g: int) -> int:
+    """
+    Pool pieces a cycle of g earlier pieces needs to end up odd in length
+    (an odd length cycle has an even number of targets, so no parity) and at
+    least 3 long.
+    """
+    if g == 0:
+        return 0
+    if g == 1:
+        return 2
+    return 1 - g % 2
+
+
+def random_partition(pieces: list[str]) -> list[list[str]]:
+    """Randomly split earlier pieces into cycle groups. Each group starts at its earliest buffer."""
+    order = {p: i for i, p in enumerate(pieces)}
+    left = pieces[:]
+    random.shuffle(left)
+    groups = []
+    while left:
+        size = min(random.choices(GROUP_SIZES, GROUP_WEIGHTS)[0], len(left))
+        group, left = left[:size], left[size:]
+        groups.append(sorted(group, key=order.__getitem__))
+    return sorted(groups, key=lambda g: order[g[0]])
+
+
+def plan_earlier_groups(
+    earlier: list[str], pool: int, solved_chance: float
+) -> tuple[list[list[str]], list[str]]:
+    """
+    Every piece before the target buffer must be unsolved and inside a cycle.
+    At most one is left solved (with probability solved_chance). Cycles can
+    pass through other earlier pieces, so covering them costs few pool pieces:
+    only the padding from cycle_pad.
+
+    Tries to leave 2 pool pieces over for the target cycle / leftover swap, then
+    settles for using the whole pool. Only if neither can cover everything
+    are pieces left solved (as few as possible).
+    """
+    want = int(bool(earlier) and random.random() < solved_chance)
+    counts = [want, *(c for c in range(len(earlier) + 1) if c != want)]
+
+    for n_solved in counts:
+        for limit in (pool - 2, pool):
+            solved = random.sample(earlier, n_solved)
+            pieces = [p for p in earlier if p not in solved]
+            # one cycle through every piece is the cheapest, so it's the last resort
+            tries = [random_partition(pieces) for _ in range(30)]
+            tries.append([pieces] if pieces else [])
+            for groups in tries:
+                if sum(cycle_pad(len(g)) for g in groups) <= limit:
+                    return groups, solved
+
+    return [], list(earlier)
+
+
+def plan_cycles(
+    buffer_order: list[str],
+    target_buffer: str,
+    pair_count: int,
+    parity: int,
+    solved_chance: float,
+    attempts: int = 200,
+) -> tuple[int, list[list[str]], list[str], int]:
+    """
+    Returns (target cycle length excl. buffer, earlier cycle groups, earlier
+    pieces left solved, pieces left over for the final shuffle).
+
+    The earlier cycles are planned first and reserve their pool pieces, then
+    the target cycle is sized from what's left.
+
+    The final shuffle fixes parity with a swap of two leftover pieces, which
+    needs 2 leftover pieces. With fewer, the target cycle must already have the
+    right parity.
+    If that can't be arranged the whole plan is re-rolled.
+    """
+    split = buffer_order.index(target_buffer)
+    earlier = buffer_order[:split]
+    n_after = len(buffer_order) - split - 1
+    pool = n_after - 2 * pair_count
+
+    for attempt in range(attempts):
+        # late attempts force the one allowed solved piece, which frees pool
+        # pieces for the leftover swap when parity can't be matched otherwise
+        chance = solved_chance if attempt < attempts // 2 else 1.0
+        groups, solved = plan_earlier_groups(earlier, pool, chance)
+        avail = n_after - sum(cycle_pad(len(g)) for g in groups)
+
+        first_len = sample_first_cycle_length(avail + 1, pair_count)
+        spare = avail - first_len
+
+        if spare < 2 and first_len % 2 != parity:
+            if spare == 1:
+                first_len += 1
+            elif first_len > 2 * pair_count:
+                first_len -= 1
+            else:
+                continue
+            spare = avail - first_len
+
+        return first_len, groups, solved, spare
+
+    raise ValueError(
+        f"Can't satisfy parity for {target_buffer} with {pair_count} target pairs"
+    )
 
 
 def get_earlier_chains(
-    buffer_order: list[str], target_buffer: str, free: int, solved_chance: float
+    groups: list[list[str]], spare: int, orient, long_chance: float = 0.25
 ) -> dict[str, list[str | None]]:
     """
-    Perfect cycles (even, and closed so oriented) for every buffer before the target.
-    Buffer i (0 = earliest) stays solved with probability solved_chance ** (i + 1).
+    One perfect cycle (odd length, closed so oriented) per group. Each cycle
+    starts at the group's earliest buffer, passes through the group's other
+    earlier pieces, and is padded with pool placeholders (None). Upgrades to a
+    cycle 2 longer only use spare pieces beyond the 2 kept for the leftover swap.
     """
     chains = {}
-    for i, buffer in enumerate(buffer_order[: buffer_order.index(target_buffer)]):
-        k = random.choice((2, 4))
-        if random.random() < solved_chance ** (i + 1) or free - k < 2:
-            continue
-        free -= k  # always leave >= 2 pieces for phase 2
-        chains[buffer] = [None] * k + [buffer]
+    extra = spare - 2
+    for start, *others in groups:
+        pad = cycle_pad(len(others) + 1)
+        if extra >= 2 and random.random() < long_chance:
+            pad += 2
+            extra -= 2
+        body = [orient(p) for p in others] + [None] * pad
+        random.shuffle(body)
+        chains[start] = body + [start]
     return chains
 
 
+def pseudo_swap_edges(edge_perm: list[int], edge_ori: list[int]) -> None:
+    """
+    The pseudo swap: exchange the pieces in the UR and UF slots (edge_perm
+    indices 1 and 2), each piece keeping its orientation. The edge state is
+    built as an even perm; this makes it odd, so the solver mentally swaps UF
+    and UR back first, memos the even state, and finishes with the parity alg.
+    """
+    a, b = CubeEdges.UR.value, CubeEdges.UF.value
+    edge_perm[a], edge_perm[b] = edge_perm[b], edge_perm[a]
+    edge_ori[a], edge_ori[b] = edge_ori[b], edge_ori[a]
+
+
 def get_target_edge_state(
-    target_edge_buffer, edge_cycles, parity, solved_chance=0.5
+    target_edge_buffer, edge_cycles, parity, solved_chance=1 / 24
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
     buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
-    after_buffer = buffer_order[buffer_order.index(target_edge_buffer) + 1 :]  # NEW
+    after_buffer = buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
     # all buffers after cur buffer without used targets
     remaining_slots = set(after_buffer) - {
         rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]
     }
 
-    first_cycle_len = sample_first_cycle_length(
-        len(after_buffer) + 1,
-        len(edge_cycles),  # CHANGED: was 12
+    # the edge state is built even, the pseudo swap at the end adds the parity
+    first_cycle_len, groups, solved, spare = plan_cycles(
+        buffer_order, target_edge_buffer, len(edge_cycles), 0, solved_chance
     )
     print("edges")
-    print("given cycle len", first_cycle_len)
-
-    first_cycle_len = fit_cycle_len(
-        first_cycle_len, len(after_buffer), parity
-    )  # CHANGED: replaces the caps
     print("effective cycle len", first_cycle_len)
+    print("earlier cycles", groups, "| solved before target", solved)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
     combined_cycles = edge_cycles + [(None, None)] * placeholder_count
@@ -307,16 +434,12 @@ def get_target_edge_state(
         target_edge_buffer,
     ]
 
-    # NEW: the target cycle, then a perfect cycle for each earlier buffer that isn't solved
     chains = {target_edge_buffer: combined_cycles_flat} | get_earlier_chains(
-        buffer_order,
-        target_edge_buffer,
-        len(remaining_slots) - combined_cycles_flat.count(None),
-        solved_chance,
+        groups, spare, maybe_reverse
     )
 
     # NOTE: -------------------- PHASE 1 -----------------------
-    for buffer, chain in chains.items():  # CHANGED
+    for buffer, chain in chains.items():
         cur_loc = buffer
         for sticker in chain:
             if sticker is None:
@@ -329,7 +452,7 @@ def get_target_edge_state(
             cur_loc = sticker
 
     # Misorient buffer at the end of the first cycle? (slot holding the buffer piece)
-    if remaining_slots:  # CHANGED: nothing to absorb the flip otherwise
+    if remaining_slots:  # nothing to absorb the flip otherwise
         edge_ori[edge_perm.index(CubeEdges[target_edge_buffer].value)] ^= (
             random.getrandbits(1)
         )
@@ -338,43 +461,40 @@ def get_target_edge_state(
     edge_layout = get_random_layout(
         remaining_slots,
         sum(edge_ori) % 2,
-        (first_cycle_len + parity) % 2,
-        2,  # CHANGED
+        first_cycle_len % 2,
+        2,
     )
 
     for loc, (sticker, ori) in edge_layout.items():
         edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
 
+    # NOTE: -------------------- PSEUDO SWAP -----------------------
+    if parity:
+        pseudo_swap_edges(edge_perm, edge_ori)
+
     return edge_ori, edge_perm
 
 
 def get_target_corner_state(
-    target_corner_buffer, corner_cycles, parity, solved_chance=0.5
+    target_corner_buffer, corner_cycles, parity, solved_chance=1 / 24
 ) -> tuple[list[int], list[int]]:
     corner_ori = [0] * 8
     corner_perm = list(range(8))
 
     buffer_order = settings.dlin_buffers["corner"]  # don't want UFR cycles from UFL
-    after_buffer = buffer_order[
-        buffer_order.index(target_corner_buffer) + 1 :
-    ]  # MOVED UP
+    after_buffer = buffer_order[buffer_order.index(target_corner_buffer) + 1 :]
     # all buffers after cur buffer without used targets
     remaining_slots = set(after_buffer) - {
         rotate_to_buffer(p, buffer_order) for p in [*pair for pair in corner_cycles]
     }
 
-    first_cycle_len = sample_first_cycle_length(
-        len(after_buffer) + 1,
-        len(corner_cycles),  # CHANGED: was 8
+    first_cycle_len, groups, solved, spare = plan_cycles(
+        buffer_order, target_corner_buffer, len(corner_cycles), parity, solved_chance
     )
     print("corners")
-    print("given cycle len", first_cycle_len)
-
-    first_cycle_len = fit_cycle_len(
-        first_cycle_len, len(after_buffer), parity
-    )  # CHANGED
     print("effective cycle len", first_cycle_len)
+    print("earlier cycles", groups, "| solved before target", solved)
 
     placeholder_count = first_cycle_len // 2 - len(corner_cycles)
     combined_cycles = corner_cycles + [(None, None)] * placeholder_count
@@ -387,16 +507,12 @@ def get_target_corner_state(
         target_corner_buffer,
     ]
 
-    # NEW
     chains = {target_corner_buffer: combined_cycles_flat} | get_earlier_chains(
-        buffer_order,
-        target_corner_buffer,
-        len(remaining_slots) - combined_cycles_flat.count(None),
-        solved_chance,
+        groups, spare, maybe_rotate_corner
     )
 
     # NOTE: -------------------- PHASE 1 -----------------------
-    for buffer, chain in chains.items():  # CHANGED
+    for buffer, chain in chains.items():
         cur_loc = buffer
         for sticker in chain:
             if sticker is None:
@@ -412,10 +528,11 @@ def get_target_corner_state(
     if remaining_slots:
         corner_ori[corner_perm.index(CubeCorners[target_corner_buffer].value)] = (
             random.randrange(3)
-        )  # CHANGED
+        )
 
     # NOTE: -------------------- PHASE 2 -----------------------
     print(f"{ remaining_slots= }")
+    # leftover shuffle, swapping two leftover corners if the parity doesn't match
     corner_layout = get_random_layout(
         remaining_slots, sum(corner_ori) % 3, (first_cycle_len + parity) % 2, 3
     )
@@ -454,10 +571,9 @@ def get_scramble_with_target_states(
     ui.result("Edge cycles names", edge_cycle_letters)
     # -------------
 
-    # NOTE: we first decide "main" cycle then randomly pick the rest
-    # This won't work for when we start doing it for floating tho
-    # We will need to start using the buffer order to keep prebuffers normalized
-    # get cycles
+    # NOTE: we first decide the "main" cycle for the target buffer, then every
+    # unsolved buffer before it gets its own perfect cycle, then whatever is
+    # left over is randomized. With parity, edges get the UF/UR pseudo swap
 
     corner_buffer_order = settings.dlin_buffers["corner"]
     avail_corner_pieces = corner_buffer_order[
@@ -482,7 +598,6 @@ def get_scramble_with_target_states(
     print(f"{has_parity=}")
 
     solved_chance = 1 / 24
-    # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
     corner_ori, corner_perm = get_target_corner_state(
         target_corner_buffer,
         corner_cycles,
