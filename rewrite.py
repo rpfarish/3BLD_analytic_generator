@@ -247,12 +247,11 @@ def get_categorized_cycles(
 
 
 def get_target_edge_state(
-    target_edge_buffer, edge_cycles, parity
+    target_edge_buffer, edge_cycles, parity, weakswap=False
 ) -> tuple[list[int], list[int]]:
     edge_ori = [0] * 12
     edge_perm = list(range(12))
 
-    # MOVED UP: needed for the length cap below
     buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
     # all buffers after cur buffer without used targets
     remaining_slots = set(
@@ -263,8 +262,15 @@ def get_target_edge_state(
     print("edges")
     print("given cycle len", first_cycle_len)
 
-    # CHANGED: parity caps removed, only cap by how many pieces exist
-    first_cycle_len = min(first_cycle_len, len(remaining_slots) + 2 * len(edge_cycles))
+    if weakswap:
+        # only cap by how many pieces exist, the swap below absorbs the parity
+        first_cycle_len = min(
+            first_cycle_len, len(remaining_slots) + 2 * len(edge_cycles)
+        )
+    elif not parity:
+        first_cycle_len = min(10, first_cycle_len)
+    elif first_cycle_len == 11:
+        first_cycle_len = 10
     print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
@@ -292,23 +298,27 @@ def get_target_edge_state(
         cur_loc = sticker
 
     # Misorient buffer at the end of first the cycle?
-    if remaining_slots:  # CHANGED: nothing to absorb the flip otherwise
+    if remaining_slots:  # nothing to absorb the flip otherwise
         edge_ori[CubeEdges[last_loc].value] ^= random.getrandbits(1)
 
     # NOTE: -------------------- PHASE 2 -----------------------
-    # NEW: pseudoswap is a 50/50 coin, forced when the layout can't fix parity
-    swap = (
-        random.getrandbits(1)
-        if len(remaining_slots) >= 2
-        else (parity - first_cycle_len) % 2
-    )
+    if not weakswap:
+        swap = parity  # pseudoswap only when there's parity
+    elif len(remaining_slots) >= 2:
+        swap = random.getrandbits(1)  # weakswap: 50/50
+    else:
+        swap = (parity - first_cycle_len) % 2  # layout can't fix parity, so force it
+
+    # layout parity is whatever makes the total edge parity equal `parity`
     layout_parity = (parity - first_cycle_len - swap) % 2
 
     ur = rotate_to_buffer("UR", buffer_order)
     edge_layout = get_random_layout(
-        sorted(remaining_slots, key=lambda s: s == ur),  # CHANGED: UR last
+        sorted(
+            remaining_slots, key=lambda s: s == ur
+        ),  # UR last, so the parity fix-up skips it
         sum(edge_ori) % 2,
-        layout_parity,  # CHANGED
+        layout_parity,
         2,
     )
 
@@ -316,7 +326,7 @@ def get_target_edge_state(
         edge_perm[i := CubeEdges[loc].value] = CubeEdges[sticker].value
         edge_ori[i] = ori
 
-    if swap:  # CHANGED: was `if parity`
+    if swap:
         i, j = edge_perm.index(1), edge_perm.index(2)
         edge_perm[i] = 2
         edge_perm[j] = 1
@@ -393,8 +403,8 @@ def get_scramble_with_target_states(
     required_edge_pair_count=3,
     target_corner_buffer="UFR",
     required_corner_pair_count=2,
+    weakswap=False,
 ):
-
     edge_buffer_order = settings.dlin_buffers["edge"]
     avail_edge_pieces = edge_buffer_order[
         edge_buffer_order.index(target_edge_buffer) + 1 :
@@ -441,7 +451,6 @@ def get_scramble_with_target_states(
     # -------------------------------------- SOLVE CUBE --------------------------------------
     has_parity = random.getrandbits(1)
     print(f"{has_parity=}")
-    # TODO: NEXT ADD PARITY
 
     # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
     corner_ori, corner_perm = get_target_corner_state(
@@ -449,8 +458,10 @@ def get_scramble_with_target_states(
     )
 
     edge_ori, edge_perm = get_target_edge_state(
-        target_edge_buffer, edge_cycles, parity=has_parity
+        target_edge_buffer, edge_cycles, parity=has_parity, weakswap=weakswap
     )
+
+    assert check_valid_perm(corner_perm) == check_valid_perm(edge_perm)
 
     print(
         "check has no parity",
@@ -464,7 +475,7 @@ def get_scramble_with_target_states(
     return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
 
 
-scram = get_scramble_with_target_states("UF", 3)
+scram = get_scramble_with_target_states("UF", 4, weakswap=True)
 ui.result("Scramble", scram)
 
 
