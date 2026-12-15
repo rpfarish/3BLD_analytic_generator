@@ -16,8 +16,10 @@ from Ui.interface import CLIInterface
 
 ui = CLIInterface()
 settings = Settings(ui)
-combined_edge_cycles_flat = []
-edge_cycles_flat = []
+
+
+# what other thing would be good to use like Pair or the Enum
+# like for cycles or for corner ori perhaps
 
 
 type PieceType = Literal["edge", "corner"]
@@ -92,25 +94,6 @@ CORNER_ORI = {
     "DBR": 0,
     "DBL": 0,
 }
-
-
-def check_valid_perm(state):
-    state = list(state)
-
-    res = 0
-    print(state)
-    c = 0
-    while c < len(state):
-        cur = state[c]
-        if c == cur:
-            c += 1
-            continue
-
-        target = state[c]
-        state[c], state[target] = state[target], state[c]
-        res += 1
-
-    return res % 2 == 0
 
 
 def select_cycles(
@@ -220,15 +203,13 @@ def gen_rand_pairs_corners(avail_pieces):
 def get_edge_placeholder(remaining_edge_slots: set[str]) -> str:
     sticker = random.choice(tuple(remaining_edge_slots))
     remaining_edge_slots.discard(sticker)
-    sticker: str = sticker[:: random.choice((-1, 1))]
-    return sticker
+    return sticker[:: random.choice((-1, 1))]
 
 
 def get_corner_placeholder(remaining_corner_slots: set[str]) -> str:
     sticker = random.choice(tuple(remaining_corner_slots))
     remaining_corner_slots.discard(sticker)
-    sticker = maybe_rotate_corner(sticker)
-    return sticker
+    return maybe_rotate_corner(sticker)
 
 
 def get_categorized_cycles(
@@ -254,13 +235,12 @@ def get_target_edge_state(
 
     buffer_order = settings.dlin_buffers["edge"]  # don't want UF cycles from UL
     # all buffers after cur buffer without used targets
+
     remaining_slots = set(
         buffer_order[buffer_order.index(target_edge_buffer) + 1 :]
     ) - {rotate_to_buffer(p, buffer_order) for p in [*pair for pair in edge_cycles]}
 
     first_cycle_len = sample_first_cycle_length(12, len(edge_cycles))
-    print("edges")
-    print("given cycle len", first_cycle_len)
 
     if weakswap:
         # only cap by how many pieces exist, the swap below absorbs the parity
@@ -271,7 +251,6 @@ def get_target_edge_state(
         first_cycle_len = min(10, first_cycle_len)
     elif first_cycle_len == 11:
         first_cycle_len = 10
-    print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(edge_cycles)
     combined_cycles = edge_cycles + [(None, None)] * placeholder_count
@@ -312,10 +291,10 @@ def get_target_edge_state(
     # layout parity is whatever makes the total edge parity equal `parity`
     layout_parity = (parity - first_cycle_len - swap) % 2
 
-    ur = rotate_to_buffer("UR", buffer_order)
+    UR = rotate_to_buffer("UR", buffer_order)
     edge_layout = get_random_layout(
         sorted(
-            remaining_slots, key=lambda s: s == ur
+            remaining_slots, key=lambda s: s == UR
         ),  # UR last, so the parity fix-up skips it
         sum(edge_ori) % 2,
         layout_parity,
@@ -327,9 +306,12 @@ def get_target_edge_state(
         edge_ori[i] = ori
 
     if swap:
-        i, j = edge_perm.index(1), edge_perm.index(2)
-        edge_perm[i] = 2
-        edge_perm[j] = 1
+        UF_val = CubeEdges["UF"].value
+        UR_val = CubeEdges["UR"].value
+
+        i, j = edge_perm.index(UF_val), edge_perm.index(UR_val)
+        edge_perm[i] = UR_val
+        edge_perm[j] = UF_val
 
     return edge_ori, edge_perm
 
@@ -341,15 +323,11 @@ def get_target_corner_state(
     corner_perm = list(range(8))
 
     first_cycle_len = sample_first_cycle_length(8, len(corner_cycles))
-    print("corners")
-    print("given cycle len", first_cycle_len)
 
     if not parity:
         first_cycle_len = min(6, first_cycle_len)
     elif parity and first_cycle_len == 6:
         first_cycle_len = 7
-
-    print("effective cycle len", first_cycle_len)
 
     placeholder_count = first_cycle_len // 2 - len(corner_cycles)
     combined_cycles = corner_cycles + [(None, None)] * placeholder_count
@@ -386,7 +364,6 @@ def get_target_corner_state(
         corner_ori[CubeCorners[last_loc].value] = random.randrange(3)
 
     # NOTE: -------------------- PHASE 2 -----------------------
-    print(f"{ remaining_slots= }")
     corner_layout = get_random_layout(
         remaining_slots, sum(corner_ori) % 3, (first_cycle_len + parity) % 2, 3
     )
@@ -399,19 +376,56 @@ def get_target_corner_state(
 
 
 def get_scramble_with_target_states(
+    *,
+    edge_cycles=None,
     target_edge_buffer="UF",
-    required_edge_pair_count=3,
+    corner_cycles=None,
     target_corner_buffer="UFR",
-    required_corner_pair_count=2,
     weakswap=False,
 ):
-    edge_buffer_order = settings.dlin_buffers["edge"]
-    avail_edge_pieces = edge_buffer_order[
-        edge_buffer_order.index(target_edge_buffer) + 1 :
-    ]
+
+    if edge_cycles is None:
+        print("EDGE cycles is NONE")
+        edge_cycles = []
+
+    if corner_cycles is None:
+        print("CORNER cycles is NONE")
+        corner_cycles = []
+
+    # -------------------------------------- SOLVE CUBE --------------------------------------
+    has_parity = random.getrandbits(1)
+
+    # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
+    corner_ori, corner_perm = get_target_corner_state(
+        target_corner_buffer, corner_cycles, parity=has_parity
+    )
+
+    edge_ori, edge_perm = get_target_edge_state(
+        target_edge_buffer, edge_cycles, parity=has_parity, weakswap=weakswap
+    )
+
+    return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
+
+
+def drill_combined_states(
+    edge_algs=None,
+    target_edge_buffer="UF",
+    required_edge_pair_count=3,
+    corner_algs=None,
+    target_corner_buffer="UFR",
+    required_corner_pair_count=2,
+    use_weakswap=False,
+):
+
+    if edge_algs is None:
+        print("EDGE algs is NONE")
+        edge_algs = []
+
+    if corner_algs is None:
+        print("CORNER algs is NONE")
+        corner_algs = []
 
     # generate random edge pairs
-    edge_algs = gen_rand_pairs(avail_edge_pieces)
     categorized_cycles = get_categorized_cycles(edge_algs, "edge")
     edge_cycles = select_cycles(categorized_cycles, required_edge_pair_count)
     edge_cycle_letters = " ".join(
@@ -430,12 +444,6 @@ def get_scramble_with_target_states(
     # We will need to start using the buffer order to keep prebuffers normalized
     # get cycles
 
-    corner_buffer_order = settings.dlin_buffers["corner"]
-    avail_corner_pieces = corner_buffer_order[
-        corner_buffer_order.index(target_corner_buffer) + 1 :
-    ]
-    # generate random corner pairs
-    corner_algs = gen_rand_pairs_corners(avail_corner_pieces)
     categorized_cycles = get_categorized_cycles(corner_algs, "corner")
     corner_cycles = select_cycles(categorized_cycles, required_corner_pair_count)
     corner_cycle_letters = " ".join(
@@ -447,47 +455,42 @@ def get_scramble_with_target_states(
         )
     )
     ui.result("Corner cycles names", corner_cycle_letters)
-
-    # -------------------------------------- SOLVE CUBE --------------------------------------
-    has_parity = random.getrandbits(1)
-    print(f"{has_parity=}")
-
-    # corner_cycles = [Pair("DBR", "UBL"), Pair("UBR", "DFR")]
-    corner_ori, corner_perm = get_target_corner_state(
-        target_corner_buffer, corner_cycles, parity=has_parity
+    scram = get_scramble_with_target_states(
+        edge_cycles=edge_cycles,
+        target_edge_buffer=target_edge_buffer,
+        corner_cycles=corner_cycles,
+        target_corner_buffer=target_corner_buffer,
+        weakswap=use_weakswap,
     )
-
-    edge_ori, edge_perm = get_target_edge_state(
-        target_edge_buffer, edge_cycles, parity=has_parity, weakswap=weakswap
-    )
-
-    assert check_valid_perm(corner_perm) == check_valid_perm(edge_perm)
-
-    print(
-        "check has no parity",
-        "corners",
-        check_valid_perm(corner_perm),
-        "edges",
-        check_valid_perm(edge_perm),
-    )
-    assert check_valid_perm(corner_perm) == check_valid_perm(edge_perm)
-
-    return solve_state(edge_ori, edge_perm, corner_ori, corner_perm)
+    ui.result("Scramble", scram)
 
 
-scram = get_scramble_with_target_states("UF", 4, weakswap=True)
-ui.result("Scramble", scram)
+target_edge_buffer = "UF"
+required_edge_pair_count = 3
+corner_algs = None
+target_corner_buffer = "UFR"
+required_corner_pair_count = 2
+use_weakswap = False
 
+# generate random edge pairs
+edge_buffer_order = settings.dlin_buffers["edge"]
+avail_edge_pieces = edge_buffer_order[edge_buffer_order.index(target_edge_buffer) + 1 :]
+edge_algs = gen_rand_pairs(avail_edge_pieces)
 
-# corner_ori = [0] * 8
-# corner_perm = list(range(8))
-# print(len(corner_perm))
-# corner_ori = [0, 1, 2, 0, 1, 2, 1, 2]
-# print(sum(corner_ori))
-# corner_perm = [1, 7, 6, 5, 2, 4, 3, 0]
-#
-#
-# SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB"
-# print(SOLVED_FACELETS)
-# scram = solve_state_corners(corner_ori, corner_perm)
-# print(scram)
+corner_buffer_order = settings.dlin_buffers["corner"]
+avail_corner_pieces = corner_buffer_order[
+    corner_buffer_order.index(target_corner_buffer) + 1 :
+]
+
+# generate random corner pairs
+corner_algs = gen_rand_pairs_corners(avail_corner_pieces)
+
+drill_combined_states(
+    edge_algs=edge_algs,
+    target_edge_buffer=target_edge_buffer,
+    required_edge_pair_count=required_edge_pair_count,
+    corner_algs=corner_algs,
+    target_corner_buffer=target_corner_buffer,
+    required_corner_pair_count=required_corner_pair_count,
+    use_weakswap=use_weakswap,
+)
