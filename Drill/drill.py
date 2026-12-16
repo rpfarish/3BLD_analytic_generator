@@ -1,5 +1,7 @@
 """Drill session manager for BLD training."""
 
+from Drill.scramble_generator import Pair
+
 import functools
 import itertools
 import json
@@ -165,6 +167,9 @@ class DrillConfig:
 from .scramble_generator import (
     buffer_cycle_memo,
     generate_scramble,
+    get_categorized_cycles,
+    get_scramble_with_target_states,
+    select_cycles,
     select_disjoint_letter_pairs,
 )
 
@@ -272,7 +277,7 @@ class Drill:
         has_parity = (len(scramble.split()) - scramble.count("2")) % 2 == 1
         swap = self.settings.parity_swap_edges.split("-") if has_parity else None
 
-        return dlin.trace(scramble, swap=swap, buffers=self.settings._dlin_buffers)
+        return dlin.trace(scramble, swap=swap, buffers=self.settings.dlin_buffers)
 
     # -------------------------------------------------------------------------
     # Memo generation
@@ -1754,7 +1759,147 @@ class Drill:
             self._write_pair_state(cache_key, state)
             print(f"{_BOLD}{_WHITE}{current}{_RESET}")  # noqa: T201
 
-    # TODO: put this somewhere better
+    def drill_combined_states(
+        self,
+        edge_algs=None,
+        target_edge_buffer="UF",
+        required_edge_pair_count=3,
+        corner_algs=None,
+        target_corner_buffer="UFR",
+        required_corner_pair_count=2,
+        use_weakswap=False,
+    ):
+
+        if edge_algs is None:
+            print("EDGE algs is NONE")
+            edge_algs = []
+
+        if corner_algs is None:
+            print("CORNER algs is NONE")
+            corner_algs = []
+
+        # generate random edge pairs
+        categorized_edge_cycles = get_categorized_cycles(edge_algs, "edge")
+        # -------------
+
+        # NOTE: we first decide "main" cycle then randomly pick the rest
+        # This won't work for when we start doing it for floating tho
+        # We will need to start using the buffer order to keep prebuffers normalized
+        # get cycles
+
+        categorized_corner_cycles = get_categorized_cycles(corner_algs, "corner")
+
+        self.ui.info("Running...")
+
+        all_corner_algs = corner_algs.copy()
+        all_edge_algs = edge_algs.copy()
+        corner_starting_count = len(corner_algs)
+        edge_starting_count = len(edge_algs)
+        remaining_corners = corner_algs.copy()
+        remaining_edges = edge_algs.copy()
+
+        number = 0
+        memo_times: list[float] = []
+
+        while remaining_corners or remaining_edges:
+            # ---- THIS IS WHERE WE PUT THE NEW CODE
+            # TODO: remove used pairs from categorized_cycles
+
+            edge_cycles = select_cycles(
+                categorized_edge_cycles, required_edge_pair_count
+            )
+            edge_cycle_letters = " ".join(
+                convert_letterpairs(
+                    [a + b for a, b in edge_cycles],
+                    direction="loc_to_letter",
+                    letter_scheme=LetterScheme(),
+                    return_type="list",
+                )
+            )
+            self.ui.result("Edge cycles names", edge_cycle_letters)
+
+            corner_cycles = select_cycles(
+                categorized_corner_cycles, required_corner_pair_count
+            )
+
+            corner_cycle_letters = " ".join(
+                convert_letterpairs(
+                    [a + b for a, b in corner_cycles],
+                    direction="loc_to_letter",
+                    letter_scheme=LetterScheme(),
+                    return_type="list",
+                )
+            )
+            self.ui.result("Corner cycles names", corner_cycle_letters)
+            # TODO: removed used pairs from categorized_cycles
+
+            scramble = get_scramble_with_target_states(
+                edge_cycles=edge_cycles,
+                target_edge_buffer=target_edge_buffer,
+                corner_cycles=corner_cycles,
+                target_corner_buffer=target_corner_buffer,
+                weakswap=use_weakswap,
+            )
+
+            number += 1
+
+            head = ""
+            self.ui.result(
+                "Scramble",
+                f"{head}{scramble}",
+                wrap=True,
+                wrap_indent=len(head),
+            )
+
+            if input_with_quit("Press q to exit:\n") == "return":
+                return
+
+            # print(
+            #     "MEMO: EDGES",
+            #     edge_memo,
+            #     "CORNERS",
+            #     corner_memo,
+            # )
+            #
+            # if edges_to_drill:
+            #     self.ui.result(
+            #         f"Edge algs used ({edge_starting_count - len(remaining_edges) + len(edges_to_drill)}/{edge_starting_count})",
+            #         self._format_algs_used(
+            #             edge_memo, all_edge_algs, remaining_edges, letter_scheme
+            #         ),
+            #     )
+            #
+            # if corners_to_drill:
+            #     self.ui.result(
+            #         f"Corner algs used ({corner_starting_count - len(remaining_corners) + len(corners_to_drill)}/{corner_starting_count})",
+            #         self._format_algs_used(
+            #             corner_memo, all_corner_algs, remaining_corners, letter_scheme
+            #         ),
+            #     )
+
+            response = input_with_quit("Enter 'r' to repeat letter pairs: ")
+            if response == "return":
+                return
+            if response == "r":
+                # len_remaining += len(corners_to_drill) + len(edges_to_drill)
+                self.ui.blank_line()
+                continue
+
+            # remaining_corners -= corners_to_drill
+            # remaining_edges -= edges_to_drill
+            self.ui.blank_line()
+
+        if memo_times:
+            avg = sum(memo_times) / len(memo_times)
+            self.ui.result(
+                "Memo",
+                f"Avg: {avg:.3f}s, "
+                f"Min: {min(memo_times):.3f}s, "
+                f"Max: {max(memo_times):.3f}s",
+            )
+
+
+# TODO: put this somewhere better
 
 
 if __name__ == "__main__":

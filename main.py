@@ -285,6 +285,8 @@ def main():
             ui.debug(f"Running command: {mode}, with args {args}")
 
             match mode:
+                case "dg":
+                    commands.drill_both_generated(args)
                 case "m" | "memo":
                     commands.memo(args)
 

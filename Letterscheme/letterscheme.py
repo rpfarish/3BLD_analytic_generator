@@ -185,12 +185,10 @@ def convert_letterpairs(
     if not to_convert:
         raise ValueError("to_convert must not be empty")
 
-    m = len(to_convert[-1])
-    first = slice(m // 2)
-    second = slice(m // 2, None)
     for pair in to_convert:
         # Split the pair in half
-        a, b = pair[first], pair[second]
+        m = len(pair) // 2
+        a, b = pair[:m], pair[m:]
         converted_a, converted_b = "", ""
 
         if direction == "loc_to_letter":

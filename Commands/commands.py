@@ -10,7 +10,7 @@ from Cube import Memo
 from Cube.solution import Solution
 from dlin.tracer import rotate_face_precedence, rotate_to_buffer
 from Drill.drill import Drill, DrillConfig
-from Drill.scramble_generator import letter_scheme_from_settings
+from Drill.scramble_generator import Pair, letter_scheme_from_settings
 from Letterscheme.letterscheme import (
     LetterScheme,
     convert_letterpairs,
@@ -306,7 +306,7 @@ class Commands:
             cur_settings=self.settings,
         ).drill_letter_pairs(piece_type, buffer)
 
-    def get_corner_algs(self, buffers):
+    def get_corner_algs(self, buffers, convert_to_pair=True):
 
         letter_scheme = LetterScheme()
 
@@ -324,6 +324,7 @@ class Commands:
 
         # calculate the freq of each alg involving a certain piece
         new_algs = set()
+        pos_algs = set()
         for alg_line in algs:
             alg = alg_line.strip().upper()
 
@@ -362,13 +363,25 @@ class Commands:
                     letter_scheme,
                     piece_type="corners",
                 )
+
                 new_algs.update(sticker_algs)
+
+                pos_algs.update(
+                    Pair(pair[: len(pair) // 2], pair[len(pair) // 2 :])
+                    for pair in sticker_algs
+                )
                 continue
 
             converted = letter_scheme.convert_pair_to_pos_type(alg, "corner")
-            new_algs.add("".join(converted))
+            alg = "".join(converted)
+            new_algs.add(alg)
 
-        return new_algs
+            pos_algs.add(Pair(alg[: len(alg) // 2], alg[len(alg) // 2 :]))
+
+        if not convert_to_pair:
+            return new_algs
+        else:
+            return list(pos_algs)
 
     def drill_corners(self, args, buffers, freq):
         algs = self.get_corner_algs(buffers)
@@ -382,10 +395,10 @@ class Commands:
         # rotate name to buffer name
         # sort pair to buffer order
         buffer_weight = {
-            buf: i for i, buf in enumerate(self.settings._dlin_buffers["corner"])
+            buf: i for i, buf in enumerate(self.settings.dlin_buffers["corner"])
         }
 
-        buff = self.settings._dlin_buffers["corner"]
+        buff = self.settings.dlin_buffers["corner"]
 
         m = len(algs[-1])
         first = slice(m // 2)
@@ -411,7 +424,7 @@ class Commands:
             _freq=freq,
         )
 
-    def get_edge_algs(self, buffers):
+    def get_edge_algs(self, buffers, convert_to_pair=False):
         letter_scheme = LetterScheme()
 
         all_edge_letters = {
@@ -428,6 +441,7 @@ class Commands:
 
         # calculate the freq of each alg involving a certain piece
         new_algs = set()
+        pos_algs = set()
         for alg_line in algs:
             alg = alg_line.strip().upper()
 
@@ -467,12 +481,22 @@ class Commands:
                     piece_type="edges",
                 )
                 new_algs.update(sticker_algs)
+
+                pos_algs.update(
+                    Pair(pair[: len(pair) // 2], pair[len(pair) // 2 :])
+                    for pair in sticker_algs
+                )
                 continue
 
             converted = letter_scheme.convert_pair_to_pos_type(alg, "edge")
-            new_algs.add("".join(converted))
+            alg = "".join(converted)
+            new_algs.add(alg)
+            pos_algs.add(Pair(alg[: len(alg) // 2], alg[len(alg) // 2 :]))
 
-        return new_algs
+        if not convert_to_pair:
+            return new_algs
+        else:
+            return list(pos_algs)
 
     def drill_edges(self, args, buffers, freq):
         algs = self.get_edge_algs(buffers)
@@ -706,3 +730,46 @@ class Commands:
             drill.drill_corner_buffer(buffer, config=cfg, file_comms=file_comms)
         else:
             drill.drill_edge_buffer(buffer, config=cfg, file_comms=file_comms)
+
+    def drill_both_generated(
+        self,
+        args,
+    ):
+        buffers = self.settings.buffers
+        corner_algs = self.get_corner_algs(buffers, convert_to_pair=True)
+        edge_algs = self.get_edge_algs(buffers, convert_to_pair=True)
+
+        # this doesn't matter as long as we're not floating
+        # should be imported from settings tho
+        target_corner_buffer = self.settings.buffers["corner_buffer"]
+        target_edge_buffer = self.settings.buffers["edge_buffer"]
+
+        if "-ec" in args:
+            i = args.index("-ec")
+            required_edge_pair_count = int(args[i + 1])
+        else:
+            required_edge_pair_count = 3
+
+        if "-cc" in args:
+            i = args.index("-cc")
+            required_corner_pair_count = int(args[i + 1])
+        else:
+            required_corner_pair_count = 3
+
+        use_weakswap = False
+
+        if "-ps" in args:
+            use_weakswap = False
+
+        if "-ws" in args:
+            use_weakswap = True
+
+        Drill(self.ui).drill_combined_states(
+            edge_algs=edge_algs,
+            target_edge_buffer=target_edge_buffer,
+            required_edge_pair_count=required_edge_pair_count,
+            corner_algs=corner_algs,
+            target_corner_buffer=target_corner_buffer,
+            required_corner_pair_count=required_corner_pair_count,
+            use_weakswap=use_weakswap,
+        )
