@@ -306,7 +306,7 @@ class Commands:
             cur_settings=self.settings,
         ).drill_letter_pairs(piece_type, buffer)
 
-    def get_corner_algs(self, buffers, convert_to_pair=True):
+    def get_corner_algs(self, buffers, convert_to_pair=False):
 
         letter_scheme = LetterScheme()
 
@@ -509,14 +509,12 @@ class Commands:
         # rotate name to buffer name
         # sort pair to buffer order
         buffer_weight = {
-            buf: i for i, buf in enumerate(self.settings._dlin_buffers["edge"])
+            buf: i for i, buf in enumerate(self.settings.dlin_buffers["edge"])
         }
 
-        m = len(algs[-1])
-        first = slice(m // 2)
-        second = slice(m // 2, None)
         for pair in algs:
-            a, b = pair[first], pair[second]
+            m = len(pair)
+            a, b = pair[: m // 2], pair[m // 2 :]
             ra, rb = rotate_face_precedence(a), rotate_face_precedence(b)
             x, y = sorted([ra, rb], key=lambda x: buffer_weight[x])
             categorize_cycles[(x, y)].append(a + b)
@@ -542,7 +540,6 @@ class Commands:
         corner_algs = self.get_corner_algs(buffers)
         edge_algs = self.get_edge_algs(buffers)
         scheme = letter_scheme_from_settings("settings.json")
-        print("command drill both")
 
         Drill(self.ui)._run_sticker_drill_loop_both(
             corner_algs_to_drill=corner_algs,
@@ -763,6 +760,7 @@ class Commands:
 
         if "-ws" in args:
             use_weakswap = True
+            self.ui.info("Using weakswap...")
 
         Drill(self.ui).drill_combined_states(
             edge_algs=edge_algs,

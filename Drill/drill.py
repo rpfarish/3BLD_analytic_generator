@@ -1416,6 +1416,7 @@ class Drill:
         return [memo[i : i + 2] for i in range(0, len(memo) - 1, 2)]
 
     def _find_drill_scramble_both(self, remaining_corners, remaining_edges, scheme):
+
         edge_target = (
             min(self._compute_cycle_count(len(remaining_edges)), self._MAX_EDGE_PAIRS)
             if remaining_edges
@@ -1530,8 +1531,6 @@ class Drill:
 
             memo_times.append(time.perf_counter() - round_start)
             number += 1
-
-            # ... everything from `head = f"{number}/{total}: "` down is unchanged
 
             head = f"{number}/{total}: "
             self.ui.result(
@@ -1877,13 +1876,14 @@ class Drill:
             #         ),
             #     )
 
-            response = input_with_quit("Enter 'r' to repeat letter pairs: ")
-            if response == "return":
-                return
-            if response == "r":
-                # len_remaining += len(corners_to_drill) + len(edges_to_drill)
-                self.ui.blank_line()
-                continue
+            # response = input_with_quit("Enter 'r' to repeat letter pairs: ")
+            # response = input_with_quit("")
+            # if response == "return":
+            #     return
+            # if response == "r":
+            #     # len_remaining += len(corners_to_drill) + len(edges_to_drill)
+            #     self.ui.blank_line()
+            #     continue
 
             # remaining_corners -= corners_to_drill
             # remaining_edges -= edges_to_drill
